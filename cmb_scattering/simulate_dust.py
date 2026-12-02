@@ -251,7 +251,7 @@ def pysm_dust_eb_maps(preset, healpix_nside, lmin, lmax):
     import healpy
     import pysm3
     import pysm3.units as units
-
+    #If d9 only has one realization then how can we input a specific nside...? Are we just re-binning?
     sky = pysm3.Sky(nside = healpix_nside, preset_strings = [preset], output_unit = units.uK_CMB)
     stokes_maps = sky.get_emission(DUST_REFERENCE_FREQUENCY_GHZ * units.GHz).value
     _, alm_e, alm_b = healpy.map2alm(stokes_maps * galactic_plane_mask(healpix_nside), lmax = lmax)

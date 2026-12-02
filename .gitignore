@@ -12,3 +12,8 @@ venv/
 .claude/*
 !.claude/skills/
 gaussian_sampler_output/
+#machine-specific HPC setup (Python environment, mail address); see hpc_local.example.sh
+hpc_local.sh
+#the chains of hpc/submit_chains.sh and the driver logs of run_driver
+hpc/sampler_output/
+hpc/submit_*.log

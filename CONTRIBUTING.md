@@ -36,6 +36,8 @@ pip install -e ".[dev]"
 
 Add the `pysm` extra (`pip install -e ".[dev,pysm]"`) to work on the PySM dust simulation; it pulls in `pysm3` and `healpy`.
 
+To run many chains on a Slurm cluster with the scripts in `hpc/`, copy `hpc_local.example.sh` to `hpc_local.sh` (gitignored) and fill in your own environment and mail address; nothing machine-specific belongs in the tracked scripts.
+
 This installs CMBLensing.py from GitHub. To develop against a local checkout of it instead, install that in editable mode afterwards (and again after any later `pip install -e ".[dev]"`, which puts the GitHub copy back):
 
 ```bash

@@ -137,6 +137,10 @@ TRACE_FIGURE_SIZE = (10, 6)
 PLOT_FORMAT = "png"
 #a plot is written under its name + this suffix, then renamed into place
 TEMPORARY_FILE_SUFFIX = ".tmp"
+#the key of the log-posterior in a sampler's history_paths
+LOGPOSTERIOR_NAME = "logposterior"
+#the command line writes each parameter's samples, one per iteration, to <name> + this suffix
+HISTORY_FILE_SUFFIX = "_history.txt"
 
 ##############################################################
 #FIELD DRAWS
@@ -453,6 +457,14 @@ def plot_parameter_traces(sample_histories, names, out_dir, true_params = None):
         axis.set_ylabel(name)
         save_figure(figure, os.path.join(out_dir, name + TRACE_PLOT_FILE_SUFFIX))
 
+def append_samples(values, history_paths):
+    """Append values[name] as one line to the text file history_paths[name], for every name
+    history_paths holds. Each file is closed again, so a chain stopped at any point keeps
+    every iteration it has finished."""
+    for name, path in history_paths.items():
+        with open(path, "a") as history_file:
+            history_file.write(f"{float(values[name])!r}\n")
+
 ##############################################################
 #THE SAMPLER
 ##############################################################
@@ -465,7 +477,7 @@ def sample_gaussian_posterior(data, noise_covariance, scalar_covariance, tensor_
                               seed = DEFAULT_CHAIN_SEED, frequencies = FREQUENCIES_GHZ,
                               dust_temperature = DUST_TEMPERATURE_K,
                               log_every = DEFAULT_LOG_EVERY, out_dir = None,
-                              true_params = None):
+                              true_params = None, history_paths = None):
     """Gibbs-sample the joint posterior P(f, g, parameters | d) of the Gaussian dust model.
 
     Args:
@@ -486,11 +498,16 @@ def sample_gaussian_posterior(data, noise_covariance, scalar_covariance, tensor_
         frequencies: The channels of the data, in GHz.
         dust_temperature: T_d of the dust modified blackbody, in K. Held fixed.
         log_every: Print the running acceptance rates, and update the log-posterior plot
-            and the trace plots when `out_dir` is given, every this many iterations.
+            and the trace plots when `out_dir` is given, every this many iterations. It
+            does not affect the history files, which get every sample.
         out_dir: Directory of the log-posterior plot and of one trace plot per sampled
             parameter (<name>_trace.png). None skips the plots.
         true_params: Optional {name: value} of the true parameters, drawn as a reference
             line on the trace plots.
+        history_paths: Optional {name: path} of text files that the samples of these
+            parameters, and the log-posterior under the key "logposterior", are appended
+            to, one line per iteration. A chain stopped early keeps every iteration it has
+            finished.
 
     Returns:
         (sample_histories, acceptance_rates, logposterior_values): sample_histories is
@@ -551,11 +568,14 @@ def sample_gaussian_posterior(data, noise_covariance, scalar_covariance, tensor_
                                                                proposal_width, acceptance,
                                                                key_param)
 
+        #4. record this iteration's sample, in memory and on disk
         for name in PARAM_ORDER:
             sample_histories[name].append(params[name])
         logposterior_values.append(logposterior)
+        if history_paths is not None:
+            append_samples({**params, LOGPOSTERIOR_NAME: logposterior}, history_paths)
 
-        #4. diagnostics for hand-tuning the proposal widths
+        #5. diagnostics for hand-tuning the proposal widths
         if iteration % log_every == 0:
             print_acceptance_rates(iteration, acceptance)
             if out_dir is not None:
@@ -578,7 +598,7 @@ def sample_scattering_posterior(data, noise_covariance, scalar_covariance, tenso
                                 seed = DEFAULT_CHAIN_SEED, frequencies = FREQUENCIES_GHZ,
                                 dust_temperature = DUST_TEMPERATURE_K,
                                 log_every = DEFAULT_LOG_EVERY, out_dir = None,
-                                true_params = None):
+                                true_params = None, history_paths = None):
     """Gibbs-sample the joint posterior P(f, g, r, frequency_exponent | d) of
     likelihoods.scattering_posterior, the model whose dust prior is an L2 loss on the log
     scattering coefficients of g.
@@ -602,7 +622,7 @@ def sample_scattering_posterior(data, noise_covariance, scalar_covariance, tenso
         hmc_num_steps: Leapfrog steps of the dust field's HMC update.
         hmc_step_size: Leapfrog step size, in units where the data's precision on the dust
             is the mass matrix.
-        The other arguments are those of sample_gaussian_posterior.
+        The other arguments (including history_paths) are those of sample_gaussian_posterior.
 
     Returns:
         (sample_histories, acceptance_rates, logposterior_values), as
@@ -690,11 +710,14 @@ def sample_scattering_posterior(data, noise_covariance, scalar_covariance, tenso
                                                                proposal_width, acceptance,
                                                                key_param)
 
+        #4. record this iteration's sample, in memory and on disk
         for name in param_order:
             sample_histories[name].append(params[name])
         logposterior_values.append(logposterior)
+        if history_paths is not None:
+            append_samples({**params, LOGPOSTERIOR_NAME: logposterior}, history_paths)
 
-        #4. diagnostics for hand-tuning the proposal widths and the HMC step size
+        #5. diagnostics for hand-tuning the proposal widths and the HMC step size
         if iteration % log_every == 0:
             print_acceptance_rates(iteration, acceptance)
             if out_dir is not None:
@@ -729,9 +752,11 @@ def parse_arguments():
     parser.add_argument("--num_iterations", type = int, default = DEFAULT_NUM_ITERATIONS,
                         help = "number of Gibbs iterations")
     parser.add_argument("--log_every", type = int, default = DEFAULT_LOG_EVERY,
-                        help = "iterations between acceptance-rate printouts and plot updates")
+                        help = "iterations between acceptance-rate printouts and plot updates "
+                               "(the history files get every sample)")
     parser.add_argument("--out_dir", type = str, default = DEFAULT_OUT_DIR,
-                        help = "directory the sample histories and the log-posterior plot go to")
+                        help = "directory of the history files (<name>_history.txt, one sample "
+                               "per iteration), sample_histories.npz and the plots")
     parser.add_argument("--dust_model", type = str, choices = DUST_MODELS,
                         default = GAUSSIAN_DUST,
                         help = "dust of the simulated data: a Gaussian field, or a PySM dust "
@@ -772,6 +797,13 @@ if __name__ == "__main__":
                         dust_model = arguments["dust_model"],
                         pysm_preset = arguments["pysm_preset"], **true_params)
 
+    #every sample goes to <name>_history.txt as the chain runs; a rerun starts them afresh
+    history_paths = {name: os.path.join(arguments["out_dir"], name + HISTORY_FILE_SUFFIX)
+                     for name in PARAM_ORDER + [LOGPOSTERIOR_NAME]}
+    for path in history_paths.values():
+        if os.path.exists(path):
+            os.remove(path)
+
     #run the sampling algorithm
     sample_histories, acceptance_rates, logposterior_values = sample_gaussian_posterior(
         sim["data"], sim["noise_covariance"], sim["scalar_covariance"],
@@ -780,7 +812,7 @@ if __name__ == "__main__":
         seed = arguments["chain_seed"], frequencies = sim["frequencies"],
         dust_temperature = arguments["dust_temperature"],
         log_every = arguments["log_every"], out_dir = arguments["out_dir"],
-        true_params = true_params)
+        true_params = true_params, history_paths = history_paths)
 
     plot_logposterior(logposterior_values,
                       os.path.join(arguments["out_dir"], LOGPOSTERIOR_PLOT_FILE))

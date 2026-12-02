@@ -41,6 +41,14 @@ pip install -e ".[pysm]"
 
 `python -m cmb_scattering.sampler --help` lists every option. The command line runs the Gaussian sampler only; the scattering sampler is called from Python (`cmb_scattering.sampler.sample_scattering_posterior`). Both samplers have only been run on short single-map chains and are not yet validated.
 
+On a Slurm cluster, `hpc/submit_chains.sh` submits one job per simulated map and chain, with either sampler, either dust model and an optional mask and beam. Each chain starts from a random draw from the prior and writes one text file per sampled parameter, one line per iteration, and the run gets an audit file of its settings. Copy `hpc_local.example.sh` to `hpc_local.sh` first and fill in your environment, then run, for example:
+
+```bash
+bash hpc/submit_chains.sh --dust_model=pysm --num_maps=100 --num_chains=3 --out_dir_name=pysm_100
+```
+
+The settings and their defaults are at the top of `hpc/submit_chains.sh`. These scripts have not yet been run on a cluster.
+
 ## Development
 
 ```bash

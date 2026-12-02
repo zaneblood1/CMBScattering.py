@@ -6,7 +6,7 @@ A briefing for AI agents (and new contributors) on what this repository is, how 
 
 Infer the tensor-to-scalar ratio r from flat-sky, multi-frequency CMB polarization maps in the presence of Galactic dust, eventually using scattering transform summary statistics to handle non-Gaussian dust. The package builds on [CMBLensing.py](https://github.com/zaneblood1/CMBLensing.py) (`cmb_lensing`, a JAX port of CMBLensing.jl) and reuses its field and operator types.
 
-## Status (2026-11-18)
+## Status (2026-12-02)
 
 | Part | State |
 |---|---|
@@ -16,6 +16,7 @@ Infer the tensor-to-scalar ratio r from flat-sky, multi-frequency CMB polarizati
 | PySM (non-Gaussian) dust simulation (`simulate_data(dust_model = "pysm")`) | implemented; one map checked by eye and by its spectrum, and sampled once (`docs/03_sampling_pysm_dust.ipynb`) |
 | Scattering transform posterior (`likelihoods.scattering_posterior`) and its sampler (`sampler.sample_scattering_posterior`) | implemented 2026-11-18 and run on one map (`docs/04_scattering_sampler_pysm_dust.ipynb`, and `docs/05_scattering_with_gaussian_prior.ipynb` for the `gaussian_dust_prior` flag); exploratory and NOT validated: the target coefficients are those of the true dust and the loss width is hand-chosen |
 | Mask and beam (`instrument.py`, `mask` / `beam` arguments) | implemented 2026-11-18; identity results unchanged bit for bit; a pixel mask + BICEP3 beam run once (`docs/06_mask_and_beam.ipynb`), NOT validated |
+| HPC scripts (`hpc/`: many maps and chains on Slurm) | implemented 2026-12-02; run only locally with stand-ins for `sbatch` (nside 64, 6 to 12 iterations); never run on a cluster |
 | Tests | two import smoke tests only (`tests/test_import.py`) |
 
 ## Planned work
@@ -30,11 +31,11 @@ The source has no `#TODO` comments left. What the first version of `scattering_p
 - **Proposed more agnostic dust term (discussed 2026-11-18, not implemented, not tested):** keep the Gaussian prior with its fitted amplitudes and knees, and add a scattering loss on amplitude-normalized coefficients (ratios such as S2 / S1, unchanged when the dust is rescaled), with the target mean and per-coefficient scatter taken from an ensemble of dust maps that excludes the analysed patch. This would also address the two points above and the width below. First check, not yet done: whether these shape statistics are similar across `d9` patches. Other options considered: a 353 GHz channel in the data vector as the dust tracer, and free target parameters (an overall log amplitude and a tilt), which again need a normalized density.
 - One hand-chosen `scattering_width` for every coefficient. It should follow how much each coefficient varies between dust realizations (large-scale coefficients vary more).
 - E and B are transformed separately; no coefficient couples them.
-- `sample_scattering_posterior` has no command-line entry point (`python -m cmb_scattering.sampler` still runs the Gaussian sampler only) and does not return the sampled dust field.
+- `python -m cmb_scattering.sampler` runs the Gaussian sampler only; the scattering sampler runs from the HPC scripts (`hpc/run_1_chain.py`, `--sampler=scattering`) or from Python. It does not return the sampled dust field.
 
 ### Open points of the mask and beam support (2026-11-18)
 
-- The command line (`python -m cmb_scattering.sampler`) has no mask or beam flags; it runs with the identity.
+- The command line (`python -m cmb_scattering.sampler`) has no mask or beam flags; it runs with the identity. The HPC driver has them (`--use_mask`, `--use_beam`).
 - One beam for all channels in the notebook. A beam per channel (leading frequency axis) should broadcast through the code but has not been run.
 - A `PixelMask` holds one map for all channels.
 - The scattering loss acts on the whole dust patch, including the border the mask hides (decided 2026-11-18; a version that multiplied the dust maps by the mask before the transform was removed as unnecessary machinery). With a target computed from the true dust, the target therefore carries information about unobserved sky; with a target from a dust model it would not.
@@ -99,6 +100,13 @@ docs/
                           dust prior kept (gaussian_dust_prior = True) and beta_d sampled
   06_mask_and_beam.ipynb   executed example: an apodized border mask and a BICEP3 beam, the data
                           built up component by component, and a 500-iteration scattering chain
+hpc/
+  submit_chains.sh    driver (run with bash on the login node): one Slurm job per (map, chain),
+                      throttled, rerunnable; writes the audit trail
+  run_1_chain.sh      the Slurm job script: sources ../hpc_local.sh, runs run_1_chain.py
+  run_1_chain.py      simulates one map and runs one chain, writing its history files
+hpc_local.example.sh  template of the gitignored hpc_local.sh (Python environment, mail address,
+                      throttle, run_driver / kill_driver shortcuts)
 tests/
   test_import.py      import smoke tests
 .claude/skills/update-docs/SKILL.md   the /update-docs command (the only tracked part of .claude/)
@@ -107,7 +115,7 @@ pyproject.toml        setuptools build; depends on cmb-lensing (from GitHub), ja
 README.md, CONTRIBUTING.md, CHANGELOG.md, CLAUDE.md, PROJECT_SUMMARY.md
 ```
 
-The sampler's default output directory, `gaussian_sampler_output/`, is gitignored.
+The sampler's default output directory, `gaussian_sampler_output/`, the HPC output `hpc/sampler_output/`, the driver logs `hpc/submit_*.log` and `hpc_local.sh` are gitignored.
 
 ## The data model
 
@@ -136,7 +144,8 @@ Three frequency channels (default 95 / 150 / 220 GHz), polarization only (E and 
 
 - **Field draws** (`gibbs_sample_field`, used for f and then g): Hoffman-Ribak. Simulate a field and noise from their priors, then add `wiener_filter` of (residual data - simulated data). The model has no lensing, so with a Fourier-diagonal mask and beam (`DiagonalEB`, including the default identity) the Wiener filter is solved exactly per mode. With a `PixelMask`, `wiener_filter` hands over to `conjugate_gradient_wiener_filter`: `jax.scipy.sparse.linalg.cg` on the real-space maps of `(1 + C^1/2 R^T N^-1 R C^1/2) y = C^1/2 R^T N^-1 d`, with `R^T` from `jax.linear_transpose` and the exact diagonal solution (mask replaced by its rms, `diagonal_response`) as preconditioner; `CONJUGATE_GRADIENT_TOLERANCE = 1e-6`, at most 500 iterations. The same rms stand-in is used for the HMC mass matrix and the starting dust field, where an approximation does not change the target distribution. Fields are pushed to data space with `apply_response(field, mask, beam, frequency_weights)`.
 - **Parameter updates** (`metropolis_sample_parameter`): 1D random-walk Metropolis on `gaussian_posterior` at the current fields, with flat prior boxes `PARAM_BOUNDS` and widths `DEFAULT_PROPOSAL_WIDTHS` (hand-tuned on the default configuration, see below).
-- **CLI:** `python -m cmb_scattering.sampler --nside 64 --num_iterations 2000 --r_proposal_width 0.01`. Every parameter has `--<name>` (truth of the simulated data, default `DEFAULT_TRUE_PARAMS`), `--<name>_init` and `--<name>_proposal_width`; the defaults are nside 128, 20' pixels and 5000 iterations. Output goes to `--out_dir` (default `gaussian_sampler_output/`): `sample_histories.npz`, the log-posterior plot `logpdf_over_time.png` and one trace plot per sampled parameter (`<name>_trace.png`). Every `--log_every` iterations (default 1, i.e. every iteration) the acceptance rates are printed and the plots rewritten; the plots are written to a temporary file and renamed into place so an image viewer never loads a partial file. Pass a larger `--log_every` for long chains, since each refresh redraws seven figures.
+- **CLI:** `python -m cmb_scattering.sampler --nside 64 --num_iterations 2000 --r_proposal_width 0.01`. Every parameter has `--<name>` (truth of the simulated data, default `DEFAULT_TRUE_PARAMS`), `--<name>_init` and `--<name>_proposal_width`; the defaults are nside 128, 20' pixels and 5000 iterations. Output goes to `--out_dir` (default `gaussian_sampler_output/`): one history file per parameter and for the log-posterior (`<name>_history.txt`, one line per iteration, deleted and restarted on a rerun), `sample_histories.npz` at the end, the log-posterior plot `logpdf_over_time.png` and one trace plot per sampled parameter (`<name>_trace.png`). Every `--log_every` iterations (default 1, i.e. every iteration) the acceptance rates are printed and the plots rewritten; the plots are written to a temporary file and renamed into place so an image viewer never loads a partial file. Pass a larger `--log_every` for long chains, since each refresh redraws seven figures.
+- **History files:** both samplers take `history_paths = {name: path}` (default `None`). Every iteration, the sample of each named parameter, and the log-posterior under the key `LOGPOSTERIOR_NAME` (`"logposterior"`), is appended to its text file as one line (`append_samples`, which closes each file again), so a chain stopped at any point keeps every finished iteration. `log_every` does not affect these files; it only sets the acceptance-rate printouts and the plot refreshes.
 - **Mixing, measured 2026-11-17** (nside 128, 20', 3 uK-arcmin, default truth; about 36 iterations per second on the user's laptop CPU). r mixes fast (IAT about 6 iterations). The dust parameters and `frequency_exponent` mix slowly: a 6000-iteration chain gave IAT about 60 for the EE dust amplitude and knee, 130 to 220 for the BB ones and about 250 for `frequency_exponent`. A 500-iteration chain therefore underestimates their posterior widths (by a factor of four for `frequency_exponent`) and gives z-scores of 2 to 4 that a longer chain removes. Each of these parameters is updated with the dust field fixed, and the field with the parameters fixed; a parametrization that moves them together (as CMBLensing.py's mixing does) is the likely fix.
 - **Proposal widths** near the 44 % target on that configuration: `dust_amplitude_ee` 0.2, `dust_amplitude_bb` 0.1, both knees 0.02, `r` 0.008, `frequency_exponent` 0.004. These are now `DEFAULT_PROPOSAL_WIDTHS`, which the notebook uses.
 - **Non-Gaussian dust, first result (2026-11-17, one map, one 2000-iteration chain per data set, 3 uK-arcmin, nside 128 at 20').** With PySM d9 dust in the data and the Gaussian sampler unchanged, r = 0.0324 +/- 0.0045; with Gaussian dust of matched power laws and the same CMB and noise, r = 0.0323 +/- 0.0043 (truth 0.03). The shift is 0.03 sigma, so no effect on r is visible at this level. The dust is scaled between channels with the sampler's own `a_freq`, so this is the easy case: no frequency-scaling mismatch. A bias below the posterior width needs many seeds, which has not been done.
@@ -171,6 +180,18 @@ Three frequency channels (default 95 / 150 / 220 GHz), polarization only (E and 
 - **Widening of r from the mask** (naive expectation +15 % from 75 % of the patch): the width is 14 % above notebook 05's, but from 17 samples and with burn-in contamination, so the chains cannot tell.
 - **An earlier run with the scattering loss windowed by the mask** (same seeds, since removed from the code) gave r = 0.0322 +/- 0.0049 (50 thinned samples) and the same slow start and beta_d fall (to 1.455). The two runs do not differ beyond what single 500-iteration chains allow.
 
+## Many maps and chains on a cluster (`hpc/`, 2026-12-02)
+
+Modelled on CMBLensing.py's drivers (`get_lcdm_samples/sample_lcdm.sh` and `hpc_submit.sh` there). Never run on a cluster yet; checked only locally, with stand-in `sbatch` / `squeue` / `sacct` commands that ran each job in turn.
+
+- **Setup:** `cp hpc_local.example.sh hpc_local.sh` at the repo root and fill in the Python environment and `SBATCH_MAIL_USER`. The driver and every job source it.
+- **Run:** `bash hpc/submit_chains.sh --<name>=<value> ...` (or `run_driver hpc/submit_chains.sh ...` from `hpc_local.sh`, which uses nohup). Every setting is a bash default at the top of the driver: `nside`, `theta_pix`, `noise_level` (uK-arcmin), `dust_model` (`gaussian` / `pysm`), `pysm_preset`, `use_mask` / `mask_taper_fraction`, `use_beam` / `beam_fwhm_arcmin`, `sampler` (`gaussian` / `scattering`), `gaussian_dust_prior`, `scattering_width`, `hmc_num_steps`, `hmc_step_size`, `num_iterations` (default 5000), `log_every` (default 100), `num_maps` (10), `num_chains` (3), `map_seed_offset`, and per parameter `<name>_ground`, `<name>_init`, `<name>_proposal_width`, `sample_<name>`, plus `dust_knee_min` / `dust_knee_max`, `time_limit` and `out_dir_name`. With `dust_model=pysm` the dust `<name>_ground` values (not used by the simulation, only as the value of a held dust parameter), the amplitude and frequency-exponent proposal widths and `dust_knee_min` default to the values of `docs/03_sampling_pysm_dust.ipynb` (fitted at nside 128, 20').
+- **Starting point:** `<name>_init` defaults to `random`. `run_1_chain.py` then draws each sampled parameter from its prior with `numpy.random.default_rng(chain_seed)`: uniform in its box (`PARAM_BOUNDS`, the knees in `dust_knee_min` / `dust_knee_max`), and `frequency_exponent` from the Gaussian prior N(1.49, 0.13) truncated to (0, 3) (`scipy.stats.truncnorm`). A parameter with `sample_<name>=false` is held at `<name>_ground`; a number for `<name>_init` starts or holds it there. The starting point is printed in the Slurm log and written to the summary file (`init_<name>=`). The boxes are wide (amplitudes 0 to 100, r 0 to 1), so chains start far from the posterior and need a burn-in judged from the traces; how long has not been measured.
+- **Seeds:** map m (0 to `num_maps - 1`) is simulated with `map_seed = map_seed_offset + m`; chain c (1 to `num_chains`) of it has sampler seed `map_seed * 1000 + c`. With PySM dust the map seed changes only the CMB and the noise.
+- **Output**, in `hpc/sampler_output/<out_dir_name>/`: `<name>_map_<map_seed>_chain_<chain>_history.txt` for every sampled parameter and for `logposterior`, one line per iteration (a resubmitted chain deletes its old files first); `map_<map_seed>_chain_<chain>_summary.txt` with the starting point, the acceptance rates and the run time per iteration (including JAX compilation); `submission_settings.txt`, the audit trail (date, command, git commit and the number of uncommitted changes, every setting, one `map_seed chain chain_seed` line per submitted chain, carried over when the driver is rerun); `slurm_logs/` and the `submitted/` markers.
+- **Rerunning** the driver with the same arguments submits only the chains without a marker in `submitted/`.
+- **The scattering sampler's target** is the coefficients of each map's own true dust, as in the notebooks.
+
 ## Representation and conventions
 
 - **Fields** are `cmb_lensing.fields.FlatS2` in EB parametrization and Fourier basis: E in `polar_matrix_1`, B in `polar_matrix_2`, each an `(nside, nside//2+1)` rfft2 array.
@@ -188,9 +209,9 @@ Three frequency channels (default 95 / 150 / 220 GHz), polarization only (E and 
 - **Importing `cmb_lensing.chain_analysis` switches matplotlib to Agg.** It calls `matplotlib.use("Agg")` at import time, so figures stop appearing in a notebook. `docs/02_sampling_gaussian_dust.ipynb` imports `product_moments` / `product_pdf` from it and runs `%matplotlib inline` afterwards to switch back. The clean fix is in CMBLensing.py (move the call into its command-line entry point), which this project does not edit.
 - **Which `cmb_lensing` is installed.** As of 2026-11-17 `~/venvs/myenv` has the local `~/CMBLensing.py` checkout installed in editable mode, not the GitHub copy the dependency declares.
 - **Scalar E / B maps on the sphere are non-local.** Without the Galactic-plane mask, the plane (polarized intensity up to 3e4 uK at 353 GHz, against a median of 23 uK in the patch) dominated the patch's E map: the EE power at ell 20 to 40 was ten times higher than with the plane masked. Without removing the patch mean, the taper turns a constant offset into spurious large-scale power. Keep both steps when changing `pysm_dust_field`.
-- **PySM dust has no dust-parameter truth and is not stationary.** The four dust amplitude / knee parameters are not inputs of a PySM simulation; the sampler still fits them, from `DEFAULT_TRUE_PARAMS` as a starting point, and only `r` and `frequency_exponent` have a true value. The dust is several times brighter toward the low-latitude side of the patch, and the taper fades it at the edges.
+- **PySM dust has no dust-parameter truth and is not stationary.** The four dust amplitude / knee parameters are not inputs of a PySM simulation; the sampler still fits them (the CLI starts them from `DEFAULT_TRUE_PARAMS`, the HPC jobs from a prior draw), and only `r` and `frequency_exponent` have a true value. The dust is several times brighter toward the low-latitude side of the patch, and the taper fades it at the edges.
 - **PySM geometry is approximate.** The longitude / latitude layout distorts a 43 degree patch by up to about 7 % at its edges, and its corners reach Galactic latitude -33.5 deg, just above the mask's ramp. A different patch centre or a larger patch needs the mask latitudes checked. healpy's B sign convention may differ from cmb_lensing's.
-- **First PySM call downloads templates** (the nside 2048 GNILC dust map) into the astropy cache and took about a minute; later calls in the same process reuse a cached result and take about a second.
+- **First PySM call downloads templates** (the nside 2048 GNILC dust map) into the astropy cache and took about a minute; later calls in the same process reuse a cached result and take about a second. Before PySM jobs on a cluster, fill the cache once on the login node (the command is in `hpc/submit_chains.sh`): compute nodes may have no internet, and many jobs downloading at once may collide (not observed, a precaution).
 - **Averaging over rfft2 modes needs the Fourier weights.** A band power or any other average over the Fourier plane must weight each rfft2 entry by `get_fourier_weights` (2 in the bulk, 1 in the two self-conjugate columns). An unweighted mean double-counts the kx = 0 column, which for the PySM dust (brighter toward one edge) is not a harmless choice: it moved the fitted BB dust knee from -0.63 to -0.68.
 - **`import kymatio.jax` fails** on current scipy: kymatio 0.3.0's top-level JAX module also imports its 3D transform, which needs `scipy.special.sph_harm` (removed). `likelihoods.py` imports `ScatteringJax2D` from `kymatio.scattering2d.frontend.jax_frontend` instead. kymatio 0.3.0 is the newest release (2022).
 - **A mask must act on a field, not on another operator.** A `PixelMask` only defines `mask * field`. Write `mask * (beam * field)` (or `apply_response`), never `mask * beam * field`, which Python evaluates as `(mask * beam) * field`.
