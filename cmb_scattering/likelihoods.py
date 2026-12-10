@@ -29,10 +29,10 @@ DEFAULT_SCATTERING_WIDTH = 0.1
 
 #gaussian log-posterior (log-likelihood + log-prior) for polarization-only (E + B) multi-frequency data
 def gaussian_posterior(data_field, cmb_field, dust_field, mask, beam,
-                        dust_amplitude_ee, dust_knee_ee, dust_amplitude_bb, dust_knee_bb,
-                        frequency_exponent, r,
-                        noise_covariance, scalar_covariance, tensor_covariance,
-                        frequencies = FREQUENCIES_GHZ, dust_temperature = DUST_TEMPERATURE_K):
+                       dust_amplitude_ee, dust_knee_ee, dust_amplitude_bb, dust_knee_bb,
+                       frequency_exponent, r,
+                       noise_covariance, scalar_covariance, tensor_covariance,
+                       frequencies = FREQUENCIES_GHZ, dust_temperature = DUST_TEMPERATURE_K):
     """Joint log-density of the data, the CMB field f and the dust field g, including the
     Gaussian prior on the frequency exponent.
 

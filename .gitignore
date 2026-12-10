@@ -17,3 +17,4 @@ hpc_local.sh
 #the chains of hpc/submit_chains.sh and the driver logs of run_driver
 hpc/sampler_output/
 hpc/submit_*.log
+cmb_scattering_data/
