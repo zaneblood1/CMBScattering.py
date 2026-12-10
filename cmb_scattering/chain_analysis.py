@@ -6,7 +6,7 @@ the true parameters and the patch from the folder's submission_settings.txt, giv
 parameters their symbols, and asks for a Gaussian kernel density estimate per map instead of
 a normal (inverse-variance) one.
 
-    python -m cmb_scattering.chain_analysis hpc/sampler_output/<out_dir_name> --burn_in 1000
+    python -m cmb_scattering.chain_analysis --data_dir hpc/sampler_output/<out_dir_name> --burn_in 1000
 
 Output, in `<data_dir>/chain_analysis/`:
     <name>/              per parameter: autocorrelation of every sub-chain, its integrated
@@ -19,8 +19,8 @@ Output, in `<data_dir>/chain_analysis/`:
                          chains' covariance, correlation and triangle plots
 
 Only parameters with a true value are analysed: with PySM dust that is r and the frequency
-exponent, since the dust amplitudes and knees are not inputs of the simulation (only r for
-d12, sampler.parameters_with_truth). The folder of one sky cutout of a run with
+exponent, since the dust amplitudes and knees are not inputs of the simulation
+(samplers.parameters_with_truth). The folder of one sky cutout of a run with
 --use_cutouts=true, <out_dir_name>/cutout_<k>, works too; cutout_analysis.py compares the
 cutouts. A KDE widens
 each map's density by its bandwidth (about 10 % in std at 50 thinned samples), so the product
@@ -30,7 +30,7 @@ std is somewhat wider than the samples' own.
 import argparse
 import os
 import cmb_lensing.chain_analysis as lensing_chain_analysis
-from cmb_scattering.sampler import PARAM_ORDER, parameters_with_truth
+from cmb_scattering.samplers import PARAM_ORDER, parameters_with_truth
 
 #the driver's audit trail in the data folder: one setting per line as name=value
 SETTINGS_FILE_NAME = "submission_settings.txt"
@@ -63,8 +63,8 @@ def read_settings(data_dir):
 
 def ground_truth_from_settings(settings):
     """{name: true value} in PARAM_ORDER. PySM dust has no true dust amplitudes or knees, so
-    only r and the frequency exponent have one then (sampler.parameters_with_truth)."""
-    true_names = parameters_with_truth(settings["dust_model"], settings["pysm_preset"])
+    only r and the frequency exponent have one then (samplers.parameters_with_truth)."""
+    true_names = parameters_with_truth(settings["dust_model"])
     return {name: float(settings[f"{name}_ground"]) for name in PARAM_ORDER if name in true_names}
 
 def main(data_dir, burn_in):
@@ -86,7 +86,7 @@ def main(data_dir, burn_in):
 def parse_arguments():
     parser = argparse.ArgumentParser(description = "MCMC plots for a folder of chains written "
                                                    "by hpc/submit_chains.sh")
-    parser.add_argument("data_dir", help = "the driver's output folder, "
+    parser.add_argument("--data_dir", help = "the driver's output folder, "
                                            "hpc/sampler_output/<out_dir_name>")
     parser.add_argument("--burn_in", type = int, required = True,
                         help = "iterations removed from the start of every sub-chain")

@@ -10,7 +10,7 @@ Fields are cmb_lensing FlatS2 objects (EB, Fourier space) and operators are Diag
 Anything with one entry per channel (the data, the noise covariance and, optionally, the
 beam or a Fourier-space mask) carries a leading frequency axis, (n_freq, nside, nside//2+1).
 The field and operator arithmetic of cmb_lensing is element-wise, so it broadcasts over that
-axis. The mask M and the beam B default to the identity; instrument.py builds others.
+axis. The mask M and the beam B default to the identity; instruments.py builds others.
 """
 
 from functools import lru_cache
@@ -378,9 +378,9 @@ def simulate_data(nside, theta_pix, master_seed, r, frequency_exponent,
             field (pysm_dust_field): non-Gaussian, and the same on every call, so the seed
             then only changes the CMB and the noise.
         pysm_preset: The PySM dust model of dust_model = "pysm".
-        mask: The mask M of the data model, a DiagonalEB or an instrument.PixelMask. None is
+        mask: The mask M of the data model, a DiagonalEB or an instruments.PixelMask. None is
             the identity. The noise is not masked.
-        beam: The beam B of the data model, a DiagonalEB (e.g. instrument.gaussian_beam).
+        beam: The beam B of the data model, a DiagonalEB (e.g. instruments.gaussian_beam).
             None is the identity.
         pysm_taper_fraction: Fraction of the patch width over which the PySM dust is tapered
             to zero at the edges; zero leaves it untapered. None tapers it by
@@ -401,7 +401,7 @@ def simulate_data(nside, theta_pix, master_seed, r, frequency_exponent,
     scalar_covariance, tensor_covariance = cmb_covariances(nside, theta_pix, params)
     field_covariance = cmb_field_covariance_from_r(r, scalar_covariance, tensor_covariance)
     noise_covariance = white_noise_covariance(nside, theta_pix, uk_arcmin, frequencies.shape[0])
-    #the identity unless the caller passes their own (see instrument.py)
+    #the identity unless the caller passes their own (see instruments.py)
     if mask is None:
         mask = get_identity_like(scalar_covariance)
     if beam is None:

@@ -18,7 +18,7 @@ from cmb_lensing.constants import ARCMIN_PER_DEGREE
 from cmb_lensing.matrix_operators import DiagonalEB
 from cmb_lensing.simulate import beam_cls
 from cmb_lensing.util import gen_ell_grid, get_fourier_weights, primal_eb2qu, primal_qu2eb
-from cmb_scattering.simulate_dust import PYSM_TAPER_FRACTION, edge_taper
+from cmb_scattering.simulate import PYSM_TAPER_FRACTION, edge_taper
 
 #FWHM of BICEP3's beam at 95 GHz: the median Gaussian width over the detectors is 0.161 deg,
 #a FWHM of 0.379 deg (BICEP/Keck XV, https://arxiv.org/abs/2110.00482)

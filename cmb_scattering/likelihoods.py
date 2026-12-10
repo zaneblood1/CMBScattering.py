@@ -8,7 +8,7 @@ jax.config.update("jax_enable_x64", True)
 from kymatio.scattering2d.frontend.jax_frontend import ScatteringJax2D
 from cmb_lensing.fields import dot
 from cmb_lensing.matrix_operators import log_det, pinv
-from cmb_scattering.simulate_dust import (DUST_TEMPERATURE_K, FREQUENCIES_GHZ,
+from cmb_scattering.simulate import (DUST_TEMPERATURE_K, FREQUENCIES_GHZ,
                                           cmb_field_covariance_from_r,
                                           dust_covariance_operator_like, dust_frequency_scaling,
                                           data_model)

@@ -24,17 +24,17 @@ import jax
 jax.config.update("jax_enable_x64", True)
 import numpy as np
 from scipy.stats import truncnorm
-from cmb_scattering.instrument import apodized_border_mask, gaussian_beam
+from cmb_scattering.instruments import apodized_border_mask, gaussian_beam
 from cmb_scattering.likelihoods import (FREQUENCY_EXPONENT_PRIOR_MEAN,
                                         FREQUENCY_EXPONENT_PRIOR_WIDTH,
                                         log_scattering_coefficients)
-from cmb_scattering.sampler import (LOGPOSTERIOR_NAME, PARAM_BOUNDS, PARAM_ORDER,
-                                    PYSM_TRUE_PARAMS, SCATTERING_PARAM_ORDER,
+from cmb_scattering.samplers import (LOGPOSTERIOR_NAME, PARAM_BOUNDS, PARAM_ORDER,
+                                    SCATTERING_PARAM_ORDER, parameters_with_truth,
                                     sample_gaussian_posterior, sample_scattering_posterior)
-from cmb_scattering.simulate_dust import GAUSSIAN_DUST, simulate_data
+from cmb_scattering.simulate import GAUSSIAN_DUST, simulate_data
 
-#the two samplers a job can run: sampler.sample_gaussian_posterior and
-#sampler.sample_scattering_posterior
+#the two samplers a job can run: samplers.sample_gaussian_posterior and
+#samplers.sample_scattering_posterior
 GAUSSIAN_SAMPLER = "gaussian"
 SCATTERING_SAMPLER = "scattering"
 SAMPLERS = (GAUSSIAN_SAMPLER, SCATTERING_SAMPLER)
@@ -109,7 +109,7 @@ if __name__ == "__main__":
 
     #the data set of this map. PySM dust has no amplitudes or knees, so only r and the
     #frequency exponent are inputs of its simulation (and its dust is the same in every map)
-    true_names = PARAM_ORDER if args["dust_model"] == GAUSSIAN_DUST else PYSM_TRUE_PARAMS
+    true_names = parameters_with_truth(args["dust_model"])
     true_params = {name: args[f"{name}_ground"] for name in true_names}
     sim = simulate_data(args["nside"], args["theta_pix"], args["map_seed"],
                         uk_arcmin = args["noise_level"], dust_model = args["dust_model"],

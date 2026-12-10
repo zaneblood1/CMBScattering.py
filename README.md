@@ -25,12 +25,12 @@ The package implements a simulator of three-frequency E + B maps with Gaussian o
 - [`docs/03_sampling_pysm_dust.ipynb`](docs/03_sampling_pysm_dust.ipynb) runs the same Gaussian sampler on data with non-Gaussian PySM dust and on matched Gaussian dust, and compares the recovered r.
 - [`docs/04_scattering_sampler_pysm_dust.ipynb`](docs/04_scattering_sampler_pysm_dust.ipynb) runs the scattering transform sampler and the Gaussian sampler on the same PySM-dust data and compares them.
 - [`docs/05_scattering_with_gaussian_prior.ipynb`](docs/05_scattering_with_gaussian_prior.ipynb) tests the scattering sampler with the Gaussian dust prior kept next to the scattering loss (`gaussian_dust_prior = True`), with the dust frequency exponent sampled.
-- [`docs/06_mask_and_beam.ipynb`](docs/06_mask_and_beam.ipynb) adds an apodized border mask and a BICEP3 beam (`cmb_scattering.instrument`), shows the data built up one component at a time, and samples it.
+- [`docs/06_mask_and_beam.ipynb`](docs/06_mask_and_beam.ipynb) adds an apodized border mask and a BICEP3 beam (`cmb_scattering.instruments`), shows the data built up one component at a time, and samples it.
 
 The sampler also runs from the terminal, simulating its own data. Trace plots and the sample histories go to `gaussian_sampler_output/`:
 
 ```bash
-python -m cmb_scattering.sampler --num_iterations 2000 --log_every 100
+python -m cmb_scattering.samplers --num_iterations 2000 --log_every 100
 ```
 
 To test the Gaussian sampler on non-Gaussian dust, the simulated data can use a PySM dust map of the real sky instead (`simulate_data(..., dust_model = "pysm")`, or `--dust_model pysm` on the sampler). This needs the optional PySM dependencies and downloads PySM's dust template on first use:
@@ -39,7 +39,7 @@ To test the Gaussian sampler on non-Gaussian dust, the simulated data can use a 
 pip install -e ".[pysm]"
 ```
 
-`python -m cmb_scattering.sampler --help` lists every option. The command line runs the Gaussian sampler only; the scattering sampler is called from Python (`cmb_scattering.sampler.sample_scattering_posterior`). Both samplers have only been run on short single-map chains and are not yet validated.
+`python -m cmb_scattering.samplers --help` lists every option. The command line runs the Gaussian sampler only; the scattering sampler is called from Python (`cmb_scattering.samplers.sample_scattering_posterior`). Both samplers have only been run on short single-map chains and are not yet validated.
 
 On a Slurm cluster, `hpc/submit_chains.sh` submits one job per simulated map and chain, with either sampler, either dust model and an optional mask and beam. Each chain starts from a random draw from the prior and writes one text file per sampled parameter, one line per iteration, and the run gets an audit file of its settings. Copy `hpc_local.example.sh` to `hpc_local.sh` first and fill in your environment, then run, for example:
 

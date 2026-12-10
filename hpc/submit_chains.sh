@@ -43,9 +43,9 @@ theta_pix=${theta_pix:-20.0} #arcmin
 noise_level=${noise_level:-3.0} #polarization white noise, uK-arcmin
 dust_model=${dust_model:-gaussian}
 pysm_preset=${pysm_preset:-d9}
-use_mask=${use_mask:-false} #instrument.apodized_border_mask (a pixel mask: conjugate gradient, slower)
+use_mask=${use_mask:-false} #instruments.apodized_border_mask (a pixel mask: conjugate gradient, slower)
 mask_taper_fraction=${mask_taper_fraction:-0.2}
-use_beam=${use_beam:-false} #instrument.gaussian_beam
+use_beam=${use_beam:-false} #instruments.gaussian_beam
 #BICEP3's beam, FWHM 0.379 deg (BICEP/Keck XV, https://arxiv.org/abs/2110.00482)
 beam_fwhm_arcmin=${beam_fwhm_arcmin:-22.74}
 
@@ -82,7 +82,7 @@ if [ "$dust_model" = pysm ]; then
     dust_knee_min=${dust_knee_min:--2.0}
 fi
 
-#the true parameters of the simulated data, the defaults of sampler.DEFAULT_TRUE_PARAMS:
+#the true parameters of the simulated data, the defaults of samplers.DEFAULT_TRUE_PARAMS:
 #BK18's A_d = 4.4 uK^2 (https://arxiv.org/abs/2110.00483), the EE amplitude from Planck 2018
 #XI's BB / EE ratio of 0.53 and its slopes (https://arxiv.org/abs/1801.04945), the centre of
 #BK18's beta_d prior. With PySM dust only r and frequency_exponent are used
@@ -94,7 +94,7 @@ r_ground=${r_ground:-0.03}
 frequency_exponent_ground=${frequency_exponent_ground:-1.49}
 
 #starting point of every chain: "random" draws each sampled parameter from its prior with
-#the chain's seed (uniform in its prior box: sampler.PARAM_BOUNDS, with the knee box below;
+#the chain's seed (uniform in its prior box: samplers.PARAM_BOUNDS, with the knee box below;
 #frequency_exponent from its Gaussian prior truncated to its box), and holds a parameter
 #that is not sampled at its ground value. A number starts (or holds) it there instead
 dust_amplitude_ee_init=${dust_amplitude_ee_init:-random}
@@ -104,7 +104,7 @@ dust_knee_bb_init=${dust_knee_bb_init:-random}
 r_init=${r_init:-random}
 frequency_exponent_init=${frequency_exponent_init:-random}
 
-#widths of the Gaussian random-walk Metropolis proposals (sampler.DEFAULT_PROPOSAL_WIDTHS,
+#widths of the Gaussian random-walk Metropolis proposals (samplers.DEFAULT_PROPOSAL_WIDTHS,
 #near 44 % acceptance on Gaussian dust at the default settings)
 dust_amplitude_ee_proposal_width=${dust_amplitude_ee_proposal_width:-0.2}
 dust_amplitude_bb_proposal_width=${dust_amplitude_bb_proposal_width:-0.1}

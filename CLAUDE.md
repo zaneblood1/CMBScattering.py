@@ -28,7 +28,7 @@ jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeou
 jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 docs/06_mask_and_beam.ipynb
 
 #Run the Gaussian dust sampler from the terminal (see PROJECT_SUMMARY.md for the flags)
-python -m cmb_scattering.sampler --num_iterations 2000
+python -m cmb_scattering.samplers --num_iterations 2000
 
 #On a Slurm cluster (after cp hpc_local.example.sh hpc_local.sh): many maps x chains, one job each
 bash hpc/submit_chains.sh --dust_model=pysm --use_mask=true --use_beam=true --num_maps=100 --out_dir_name=<name>

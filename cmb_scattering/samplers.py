@@ -1,4 +1,4 @@
-"""Gibbs sampler for the Gaussian dust model of simulate_dust.py.
+"""Gibbs sampler for the Gaussian dust model of simulate.py.
 
     d_freq = M_freq * B_freq * (f + a_freq * g) + n_freq
 
@@ -14,12 +14,12 @@ The field draws use the Hoffman-Ribak algorithm: simulate a field and a noise re
 from their priors, then add the Wiener filter of the difference between the real and the
 simulated data. With a mask and a beam that are diagonal in Fourier space (the default
 identity, or any DiagonalEB) every operator of the model is, and the Wiener filter is solved
-exactly mode by mode (wiener_filter). A pixel-space mask (instrument.PixelMask) is not, and
+exactly mode by mode (wiener_filter). A pixel-space mask (instruments.PixelMask) is not, and
 the Wiener filter is then solved by conjugate gradient (conjugate_gradient_wiener_filter).
 
 Run from the terminal with, e.g.,
 
-    python -m cmb_scattering.sampler --nside 64 --num_iterations 2000 --r_proposal_width 0.01
+    python -m cmb_scattering.samplers--nside 64 --num_iterations 2000 --r_proposal_width 0.01
 
 sample_scattering_posterior samples the non-Gaussian model of
 likelihoods.scattering_posterior instead, in which the dust prior is an L2 loss on the
@@ -45,7 +45,7 @@ from matplotlib.figure import Figure
 from cmb_lensing.matrix_operators import DiagonalEB, get_identity_like, pinv
 from cmb_scattering.likelihoods import (DEFAULT_SCATTERING_WIDTH, FREQUENCY_EXPONENT_PRIOR_MEAN,
                                         gaussian_posterior, scattering_posterior)
-from cmb_scattering.simulate_dust import (DEFAULT_PYSM_PRESET, DEFAULT_UK_ARCMIN,
+from cmb_scattering.simulate import (DEFAULT_PYSM_PRESET, DEFAULT_UK_ARCMIN,
                                           DUST_MODELS, DUST_TEMPERATURE_K, GAUSSIAN_DUST,
                                           FREQUENCIES_GHZ, PLANCK_DUST_KNEE_BB,
                                           PLANCK_DUST_KNEE_EE,
@@ -119,6 +119,11 @@ DEFAULT_TRUE_PARAMS = {
 #the parameters that are still inputs of the simulation, and so have a true value, when the
 #dust comes from PySM
 PYSM_TRUE_PARAMS = ["r", "frequency_exponent"]
+
+def parameters_with_truth(dust_model):
+    """The names of the parameters that are inputs of the simulation, and so have a true
+    value: all of PARAM_ORDER for Gaussian dust, PYSM_TRUE_PARAMS for PySM dust."""
+    return PARAM_ORDER if dust_model == GAUSSIAN_DUST else PYSM_TRUE_PARAMS
 
 DEFAULT_NSIDE = 128
 DEFAULT_THETA_PIX = 20.0
@@ -243,7 +248,7 @@ def wiener_filter(data, prior_covariance, noise_covariance, mask, beam, frequenc
     Returns C * (1 + C * sum_freq R N^-1 R)^-1 * sum_freq R N^-1 data_freq, which is the
     usual (C^-1 + sum_freq R N^-1 R)^-1 * sum_freq R N^-1 data_freq written so that modes
     with no prior power come out exactly zero. For a mask and a beam that are real and
-    diagonal in Fourier space the solve is exact; any other mask (an instrument.PixelMask)
+    diagonal in Fourier space the solve is exact; any other mask (an instruments.PixelMask)
     goes to conjugate_gradient_wiener_filter.
     """
     if not isinstance(mask, DiagonalEB):
@@ -787,7 +792,7 @@ if __name__ == "__main__":
 
     #the truth of the simulated data. PySM dust is not drawn from the power-law model, so
     #the dust amplitudes and knees are then not inputs of the simulation and have no truth
-    true_names = PARAM_ORDER if arguments["dust_model"] == GAUSSIAN_DUST else PYSM_TRUE_PARAMS
+    true_names = parameters_with_truth(arguments["dust_model"])
     true_params = {name: arguments[name] for name in true_names}
 
     #generate a "ground truth" simulated data set
