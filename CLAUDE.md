@@ -33,6 +33,8 @@ jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeou
 
 #Run the Gaussian dust sampler from the terminal (see PROJECT_SUMMARY.md for the flags)
 python -m cmb_scattering.samplers --num_iterations 2000
+#The same posterior with the joint HMC sampler instead of the Gibbs sampler
+python -m cmb_scattering.samplers --sampler hmc --num_iterations 2000
 
 #On a Slurm cluster (after cp hpc_local.example.sh hpc_local.sh): many maps x chains, one job each
 bash hpc/submit_chains.sh --dust_model=pysm --use_mask=true --use_beam=true --num_maps=100 --out_dir_name=<name>
@@ -47,6 +49,7 @@ The working environment on the user's machine is `~/venvs/myenv` (no venv is act
 - **Literature values:** look constants up with a web search (read the paper itself when a search summary does not give the number) instead of quoting them from memory. Put a link to the source in a comment next to every constant taken from a paper.
 - **Notebooks:** edit `.ipynb` files through `nbformat` (or the notebook tools), not by hand-editing JSON, and re-execute so the stored outputs match the code. The user often has the notebook open; say when a file was changed on disk.
 - **Documentation is Claude's job (requested 2026-11-17).** Keep `CHANGELOG.md`, `PROJECT_SUMMARY.md`, this file, `CONTRIBUTING.md` and `README.md` current without being asked: whenever a task changes code, a notebook, a command or a convention, update the affected docs in the same turn, and check them again when the user says they are about to commit. The procedure is the project skill `/update-docs` (`.claude/skills/update-docs/SKILL.md`), which the user can also run by hand. The user edits code and notebooks between turns, so read the current diff first.
+- **Cluster skills (2026-12-10, local only: `.claude/*` is gitignored).** `/launch-sampler <gaussian|non_gaussian> <aces|resnick> [--<setting>=<value> ...]`, `/refresh-hpc <resnick|aces>` and `/job-status <resnick|aces> [hours]` act on the user's clusters and run only when the user types them; never launch a driver, delete a checkout or call `sbatch` on a cluster outside them. When `hpc/submit_chains.sh`, its settings or its output layout change, update the three `SKILL.md` files and `.claude/skills/refresh-hpc/hosts.md` in the same turn.
 - **File edits:** use the dedicated `Edit` / `Write` tools as the default way to change files, not `sed` or heredocs through `Bash`.
 - **The user renames things.** Function names in `cmb_scattering/` change between sessions (e.g. `gaussian_likelihood` became `gaussian_posterior`). Read the current source before calling or importing anything.
 

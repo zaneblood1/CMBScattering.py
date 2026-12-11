@@ -10,7 +10,6 @@ venv/
 .vscode
 #Claude Code's local state is ignored, but the project skills (e.g. /update-docs) are tracked
 .claude/*
-!.claude/skills/
 gaussian_sampler_output/
 #machine-specific HPC setup (Python environment, mail address); see hpc_local.example.sh
 hpc_local.sh
@@ -19,3 +18,4 @@ hpc/sampler_output/
 hpc/submit_*.log
 cmb_scattering_data/
 sbi-logs/
+hmc_sampler_output/

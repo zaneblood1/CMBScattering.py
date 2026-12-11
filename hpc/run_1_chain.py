@@ -104,8 +104,7 @@ if __name__ == "__main__":
 
     #the instrument response; None is the identity
     mask = apodized_border_mask(args["nside"], args["mask_taper_fraction"]) if args["use_mask"] else None
-    beam = (gaussian_beam(args["nside"], args["theta_pix"], args["beam_fwhm_arcmin"])
-            if args["use_beam"] else None)
+    beam = (gaussian_beam(args["nside"], args["theta_pix"], args["beam_fwhm_arcmin"]) if args["use_beam"] else None)
 
     #the data set of this map. PySM dust has no amplitudes or knees, so only r and the
     #frequency exponent are inputs of its simulation (and its dust is the same in every map)
@@ -122,8 +121,7 @@ if __name__ == "__main__":
     else:
         param_order = PARAM_ORDER
     #a parameter left out of the proposal widths is held at its starting value
-    proposal_widths = {name: args[f"{name}_proposal_width"] for name in param_order
-                       if args[f"sample_{name}"]}
+    proposal_widths = {name: args[f"{name}_proposal_width"] for name in param_order if args[f"sample_{name}"]}
     knee_bounds = (args["dust_knee_min"], args["dust_knee_max"])
     param_bounds = dict(PARAM_BOUNDS, **{name: knee_bounds for name in KNEE_NAMES})
 

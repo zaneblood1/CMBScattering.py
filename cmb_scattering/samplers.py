@@ -29,6 +29,12 @@ Gaussian given the rest and is updated with a Hamiltonian Monte Carlo step
 gaussian_dust_prior = True the Gaussian dust prior is kept next to the scattering loss and
 the four dust amplitudes and knees are parameters again.
 
+sample_hmc_posterior is a third sampler: one Hamiltonian Monte Carlo trajectory per iteration
+moves the CMB field, the dust field and every parameter together (joint_hmc_step), on any
+log-posterior of the form logposterior(cmb_field, dust_field, params). It has no field draws
+and so no conjugate-gradient solve. From the terminal: --sampler hmc, which runs it on
+likelihoods.gaussian_posterior.
+
 The dust temperature is held fixed throughout.
 """
 
@@ -38,6 +44,7 @@ import os
 import jax
 import jax.numpy as jnp
 import jax.numpy.fft as jfft
+import jax.scipy.linalg
 import jax.scipy.sparse.linalg
 import numpy as np
 jax.config.update("jax_enable_x64", True)
@@ -46,7 +53,7 @@ from cmb_lensing.matrix_operators import DiagonalEB, get_identity_like, pinv
 from cmb_scattering.likelihoods import (DEFAULT_SCATTERING_WIDTH, FREQUENCY_EXPONENT_PRIOR_MEAN,
                                         gaussian_posterior, scattering_posterior)
 from cmb_scattering.simulate import (DEFAULT_PYSM_PRESET, DEFAULT_UK_ARCMIN,
-                                          DUST_MODELS, DUST_TEMPERATURE_K, GAUSSIAN_DUST,
+                                          DUST_MODELS, DUST_TEMPERATURE_K, GAUSSIAN_DUST, PYSM_DUST,
                                           FREQUENCIES_GHZ, PLANCK_DUST_KNEE_BB,
                                           PLANCK_DUST_KNEE_EE,
                                           PLANCK_DUST_BB_TO_EE_AMPLITUDE_RATIO,
@@ -54,6 +61,7 @@ from cmb_scattering.simulate import (DEFAULT_PYSM_PRESET, DEFAULT_UK_ARCMIN,
                                           dust_covariance_operator_like,
                                           dust_frequency_scaling, draw_field, draw_noise,
                                           simulate_data)
+from cmb_scattering.instruments import apodized_border_mask, gaussian_beam, BICEP3_BEAM_FWHM_ARCMIN
 
 #the sampled parameters, in the order they are updated in each iteration
 PARAM_ORDER = ["dust_amplitude_ee", "dust_amplitude_bb", "dust_knee_ee", "dust_knee_bb",
@@ -63,10 +71,10 @@ PARAM_ORDER = ["dust_amplitude_ee", "dust_amplitude_bb", "dust_knee_ee", "dust_k
 #BK18's prior range -1 < alpha_d < 0 (BICEP/Keck XIII, https://arxiv.org/abs/2110.00483);
 #the other boxes are only wide enough to keep the covariances positive
 PARAM_BOUNDS = {
-    "dust_amplitude_ee": (5.0, 12.0),
-    "dust_amplitude_bb": (2.0, 8.0),
-    "dust_knee_ee": (-1.0, 0.0),
-    "dust_knee_bb": (-1.0, 0.0),
+    "dust_amplitude_ee": (0.0, 100.0),
+    "dust_amplitude_bb": (0.0, 100.0),
+    "dust_knee_ee": (-1.5, 0.0),
+    "dust_knee_bb": (-1.5, 0.0),
     "r": (0.0, 0.1),
     "frequency_exponent": (0.0, 3.0),
 }
@@ -74,12 +82,12 @@ PARAM_BOUNDS = {
 #width of each parameter's Gaussian Metropolis proposal. First guesses, to be tuned by hand
 #toward an acceptance rate near 44 %
 DEFAULT_PROPOSAL_WIDTHS = {
-    "dust_amplitude_ee": 0.2,
-    "dust_amplitude_bb": 0.1,
+    "dust_amplitude_ee": 0.4,
+    "dust_amplitude_bb": 0.2,
     "dust_knee_ee": 0.02,
     "dust_knee_bb": 0.02,
     "r": 0.008,
-    "frequency_exponent": 0.004,
+    "frequency_exponent": 0.002,
 }
 
 #the parameters of the scattering transform posterior, which has no dust amplitudes or knees
@@ -99,6 +107,25 @@ CONJUGATE_GRADIENT_TOLERANCE = 1e-6
 CONJUGATE_GRADIENT_MAX_ITERATIONS = 500
 #the name the dust field's HMC acceptance rate is reported under
 DUST_FIELD_NAME = "dust_field"
+
+#leapfrog steps and step size of the joint HMC over both fields and the parameters
+#(sample_hmc_posterior). The mass matrix approximates the posterior precision, so a step size
+#of one is about one natural time unit of every direction. First guesses, to be tuned by
+#hand from the printed acceptance rate
+DEFAULT_JOINT_HMC_NUM_STEPS = 16
+DEFAULT_JOINT_HMC_STEP_SIZE = 0.1
+#each trajectory's step size is drawn uniformly within this fraction of the nominal one, so
+#that no direction keeps a trajectory length at which it returns to where it started
+HMC_STEP_SIZE_JITTER = 0.2
+#Gibbs iterations of the two fields, at fixed parameters, that make the joint HMC's starting
+#fields (gibbs_starting_fields). A first guess
+DEFAULT_NUM_STARTING_SWEEPS = 10
+#the name the joint HMC's acceptance rate is reported under
+JOINT_HMC_NAME = "joint_hmc"
+#the samplers of the command line
+GIBBS_SAMPLER = "gibbs"
+HMC_SAMPLER = "hmc"
+SAMPLERS = [GIBBS_SAMPLER, HMC_SAMPLER]
 
 #default truth of the simulated data in __main__. The BB dust amplitude is BK18's best fit
 #A_d = 4.4 uK^2 (https://arxiv.org/abs/2110.00483) and the EE amplitude follows it through
@@ -132,7 +159,9 @@ DEFAULT_CHAIN_SEED = 1
 DEFAULT_NUM_ITERATIONS = 5000
 #iterations between acceptance-rate printouts and updates of the log-posterior plot
 DEFAULT_LOG_EVERY = 1
-DEFAULT_OUT_DIR = "gaussian_sampler_output"
+GIBBS_OUT_DIR = "gibbs_sampler_output"
+HMC_OUT_DIR = "hmc_sampler_output"
+OUT_DIRS = [GIBBS_OUT_DIR, HMC_OUT_DIR]
 SAMPLE_HISTORIES_FILE = "sample_histories.npz"
 LOGPOSTERIOR_PLOT_FILE = "logpdf_over_time.png"
 LOGPOSTERIOR_FIGURE_SIZE = (10, 6)
@@ -365,6 +394,159 @@ def hmc_sample_dust(dust_field, cmb_field, params, data, mask, beam, noise_covar
     hamiltonian_change = hamiltonian(end_maps, end_momentum) - hamiltonian(start_maps, start_momentum)
     accepted = jnp.log(jax.random.uniform(key_accept)) < hamiltonian_change
     return maps_to_field(jnp.where(accepted, end_maps, start_maps), dust_field), accepted
+
+##############################################################
+#JOINT HMC OVER THE FIELDS AND THE PARAMETERS
+##############################################################
+
+def params_from_vector(param_vector, param_names):
+    """The {name: value} dict of a parameter vector ordered as `param_names`."""
+    return {name: param_vector[index] for index, name in enumerate(param_names)}
+
+def gaussian_field_masses(params, noise_covariance, scalar_covariance, tensor_covariance,
+                          mask, beam, frequencies = FREQUENCIES_GHZ,
+                          dust_temperature = DUST_TEMPERATURE_K, gaussian_dust_prior = True):
+    """(CMB mass, dust mass) for joint_hmc_step, each a DiagonalEB: the precision of the
+    field's Gaussian prior plus the precision the data puts on it, at `params`. With
+    `gaussian_dust_prior = False` the dust mass is the data's precision alone, for a
+    log-posterior without a Gaussian dust prior. A pixel mask enters through its rms
+    (diagonal_response), which affects the sampler's efficiency, not its target."""
+    frequencies = jnp.asarray(frequencies, dtype = jnp.float64)
+    frequency_scaling = dust_frequency_scaling(frequencies, params["frequency_exponent"],
+                                               dust_temperature)
+    field_covariance = cmb_field_covariance_from_r(params["r"], scalar_covariance,
+                                                   tensor_covariance)
+    cmb_mass = pinv(field_covariance) + inverse_noise_power(noise_covariance, mask, beam,
+                                                            jnp.ones_like(frequencies))
+    dust_mass = inverse_noise_power(noise_covariance, mask, beam, frequency_scaling)
+    if gaussian_dust_prior:
+        dust_covariance = dust_covariance_operator_like(params["dust_amplitude_ee"],
+                                                        params["dust_knee_ee"],
+                                                        params["dust_amplitude_bb"],
+                                                        params["dust_knee_bb"],
+                                                        scalar_covariance)
+        dust_mass = dust_mass + pinv(dust_covariance)
+    return cmb_mass, dust_mass
+
+def gibbs_starting_fields(data, params, noise_covariance, scalar_covariance, tensor_covariance,
+                          mask, beam, rng_key, frequencies = FREQUENCIES_GHZ,
+                          dust_temperature = DUST_TEMPERATURE_K,
+                          num_sweeps = DEFAULT_NUM_STARTING_SWEEPS):
+    """(CMB field, dust field) to start sample_hmc_posterior from: the fields of the Gibbs
+    sampler of the Gaussian model after `num_sweeps` iterations with the parameters held at
+    `params` (the CMB drawn first, from zero dust).
+
+    One sweep is not enough: its CMB draw is made with no dust and absorbs some, the dust
+    field then has too little power for its prior, and parameter_mass_matrix is not
+    positive definite there."""
+    frequencies = jnp.asarray(frequencies, dtype = jnp.float64)
+    cmb_frequency_weights = jnp.ones_like(frequencies)
+    frequency_scaling = dust_frequency_scaling(frequencies, params["frequency_exponent"],
+                                               dust_temperature)
+    field_covariance = cmb_field_covariance_from_r(params["r"], scalar_covariance,
+                                                   tensor_covariance)
+    dust_covariance = dust_covariance_operator_like(params["dust_amplitude_ee"],
+                                                    params["dust_knee_ee"],
+                                                    params["dust_amplitude_bb"],
+                                                    params["dust_knee_bb"], scalar_covariance)
+
+    field_shape = data.polar_matrix_1.shape[-2:]
+    zero_matrix = jnp.zeros(field_shape, dtype = data.polar_matrix_1.dtype)
+    field_like = data.replace(polar_matrix_1 = zero_matrix, polar_matrix_2 = zero_matrix)
+    dust_field = field_like
+    for _ in range(num_sweeps):
+        rng_key, key_cmb, key_dust = jax.random.split(rng_key, 3)
+        dust_data = apply_response(dust_field, mask, beam, frequency_scaling)
+        cmb_field = gibbs_sample_field(data - dust_data, field_covariance, noise_covariance,
+                                       mask, beam, cmb_frequency_weights, field_like, key_cmb)
+        cmb_data = apply_response(cmb_field, mask, beam, cmb_frequency_weights)
+        dust_field = gibbs_sample_field(data - cmb_data, dust_covariance, noise_covariance,
+                                        mask, beam, frequency_scaling, field_like, key_dust)
+    return cmb_field, dust_field
+
+def parameter_mass_matrix(logposterior, cmb_field, dust_field, params):
+    """Parameter mass matrix for joint_hmc_step: minus the Hessian of
+    logposterior(cmb_field, dust_field, params) in the parameters, at the given fields. A
+    dense matrix ordered as `params`, i.e. the precision of the parameters with the fields
+    held fixed, including the correlations between them."""
+    param_names = tuple(params)
+
+    def logposterior_of_vector(param_vector):
+        return logposterior(cmb_field, dust_field, params_from_vector(param_vector, param_names))
+
+    param_vector = jnp.asarray([params[name] for name in param_names], dtype = jnp.float64)
+    return -jax.hessian(logposterior_of_vector)(param_vector)
+
+def joint_hmc_step(logposterior, param_names, num_steps, cmb_field, dust_field, param_vector,
+                   cmb_mass, dust_mass, param_mass_cholesky, param_bounds, step_size, rng_key):
+    """One Hamiltonian Monte Carlo update of the CMB field, the dust field and the parameters
+    together, on logposterior(cmb_field, dust_field, {name: value}).
+
+    The position is (CMB maps, dust maps, parameter vector), the fields as real-space maps
+    so the gradient is a plain jax.grad. `cmb_mass` and `dust_mass` are DiagonalEB mass
+    matrices (the mean of each map has no mass and never moves); `param_mass_cholesky` is
+    the lower Cholesky factor of the dense parameter mass matrix. `param_bounds` has one
+    (low, high) row per parameter: a trajectory that ends outside the box is rejected.
+
+    Returns (cmb_field, dust_field, param_vector, accepted, log-posterior at the result).
+    """
+    key_cmb_e, key_cmb_b, key_dust_e, key_dust_b, key_param, key_accept = jax.random.split(rng_key, 6)
+    inverse_cmb_mass = pinv(cmb_mass)
+    inverse_dust_mass = pinv(dust_mass)
+
+    def logposterior_at(position):
+        cmb_maps, dust_maps, vector = position
+        return logposterior(maps_to_field(cmb_maps, cmb_field),
+                            maps_to_field(dust_maps, dust_field),
+                            params_from_vector(vector, param_names))
+
+    gradient = jax.grad(logposterior_at)
+
+    def velocity(momentum):
+        cmb_momentum, dust_momentum, param_momentum = momentum
+        return (field_to_maps(inverse_cmb_mass * maps_to_field(cmb_momentum, cmb_field)),
+                field_to_maps(inverse_dust_mass * maps_to_field(dust_momentum, dust_field)),
+                jax.scipy.linalg.cho_solve((param_mass_cholesky, True), param_momentum))
+
+    def add_scaled(position_or_momentum, scale, direction):
+        return jax.tree_util.tree_map(lambda value, change: value + scale * change,
+                                      position_or_momentum, direction)
+
+    def kinetic_energy(momentum):
+        products = jax.tree_util.tree_map(lambda p, v: jnp.sum(p * v), momentum, velocity(momentum))
+        return sum(products) / 2
+
+    #leapfrog integration, as in hmc_sample_dust
+    def leapfrog_step(_, state):
+        position, momentum = state
+        position = add_scaled(position, step_size, velocity(momentum))
+        momentum = add_scaled(momentum, step_size, gradient(position))
+        return position, momentum
+
+    start_position = (field_to_maps(cmb_field), field_to_maps(dust_field), param_vector)
+    #momentum ~ N(0, mass): the parameters' through the Cholesky factor
+    start_momentum = (field_to_maps(draw_field(cmb_field, cmb_mass, key_cmb_e, key_cmb_b)),
+                      field_to_maps(draw_field(dust_field, dust_mass, key_dust_e, key_dust_b)),
+                      param_mass_cholesky @ jax.random.normal(key_param, param_vector.shape,
+                                                              dtype = param_vector.dtype))
+    momentum = add_scaled(start_momentum, step_size / 2, gradient(start_position))
+    end_position, momentum = jax.lax.fori_loop(0, num_steps, leapfrog_step,
+                                               (start_position, momentum))
+    end_momentum = add_scaled(momentum, -step_size / 2, gradient(end_position))
+
+    start_logposterior = logposterior_at(start_position)
+    end_logposterior = logposterior_at(end_position)
+    hamiltonian_change = (end_logposterior - kinetic_energy(end_momentum)
+                          - start_logposterior + kinetic_energy(start_momentum))
+    end_vector = end_position[2]
+    inside_bounds = jnp.all((end_vector >= param_bounds[:, 0]) & (end_vector <= param_bounds[:, 1]))
+    #a non-finite Hamiltonian makes the comparison False, so the step is rejected
+    accepted = (jnp.log(jax.random.uniform(key_accept)) < hamiltonian_change) & inside_bounds
+
+    cmb_maps, dust_maps, param_vector = jax.tree_util.tree_map(
+        lambda end, start: jnp.where(accepted, end, start), end_position, start_position)
+    return (maps_to_field(cmb_maps, cmb_field), maps_to_field(dust_maps, dust_field),
+            param_vector, accepted, jnp.where(accepted, end_logposterior, start_logposterior))
 
 ##############################################################
 #PARAMETER UPDATES
@@ -733,6 +915,89 @@ def sample_scattering_posterior(data, noise_covariance, scalar_covariance, tenso
     acceptance_rates = {name: float(np.mean(accepted)) for name, accepted in acceptance.items()}
     return sample_histories, acceptance_rates, np.asarray(logposterior_values)
 
+def sample_hmc_posterior(logposterior, cmb_field_init, dust_field_init, param_init,
+                         cmb_mass, dust_mass, rng_key, param_mass = None,
+                         param_bounds = PARAM_BOUNDS,
+                         num_iterations = DEFAULT_NUM_ITERATIONS,
+                         hmc_num_steps = DEFAULT_JOINT_HMC_NUM_STEPS,
+                         hmc_step_size = DEFAULT_JOINT_HMC_STEP_SIZE,
+                         log_every = DEFAULT_LOG_EVERY,
+                         out_dir = None, true_params = None, history_paths = None):
+    """Sample P(f, g, parameters | d) of any log-posterior with one joint HMC trajectory per
+    iteration (joint_hmc_step): both fields and every parameter move together.
+
+    Args:
+        logposterior: logposterior(cmb_field, dust_field, params) -> scalar, with `params` a
+            {name: value} dict of the sampled parameters. It carries the data and everything
+            held fixed itself, e.g. a lambda around likelihoods.gaussian_posterior or
+            scattering_posterior. It must be differentiable by JAX.
+        cmb_field_init: Starting CMB field, a single-channel FlatS2.
+        dust_field_init: Starting dust field. Start both fields from draws (e.g.
+            gibbs_sample_field), not from a best fit: HMC started at a peak is rejected.
+        param_init: {name: value} starting point. Its keys are the sampled parameters.
+        cmb_mass: DiagonalEB mass matrix of the CMB field (e.g. from gaussian_field_masses).
+        dust_mass: DiagonalEB mass matrix of the dust field.
+        rng_key: JAX key of the chain's random draws. It must not be the key the starting
+            fields were drawn with (split one key into two, as the command line does).
+        param_mass: Dense mass matrix of the parameters, ordered as `param_init`. None takes
+            parameter_mass_matrix at the starting point.
+        param_bounds: {name: (low, high)}; a trajectory that ends outside is rejected.
+        hmc_num_steps: Leapfrog steps per trajectory.
+        hmc_step_size: Leapfrog step size, in the units the mass matrices set. Each
+            trajectory uses it times a random factor within HMC_STEP_SIZE_JITTER of one.
+        The other arguments are those of sample_gaussian_posterior. The mass matrices stay
+        fixed for the whole chain.
+
+    Returns:
+        (sample_histories, acceptance_rates, logposterior_values), as
+        sample_gaussian_posterior, for the parameters of `param_init`. acceptance_rates
+        holds the one HMC acceptance rate, under "joint_hmc".
+    """
+    param_names = tuple(param_init)
+    if param_mass is None:
+        param_mass = parameter_mass_matrix(logposterior, cmb_field_init, dust_field_init,
+                                           param_init)
+    param_mass_cholesky = jnp.linalg.cholesky(param_mass)
+    bounds = jnp.asarray([param_bounds[name] for name in param_names], dtype = jnp.float64)
+    hmc_step = jax.jit(partial(joint_hmc_step, logposterior, param_names, hmc_num_steps))
+
+    cmb_field, dust_field = cmb_field_init, dust_field_init
+    param_vector = jnp.asarray([param_init[name] for name in param_names], dtype = jnp.float64)
+    sample_histories = {name: [] for name in param_names}
+    acceptance = {JOINT_HMC_NAME: []}
+    logposterior_values = []
+
+    for iteration in range(1, num_iterations + 1):
+        rng_key, key_step_size, key_hmc = jax.random.split(rng_key, 3)
+
+        #1. one trajectory of the fields and the parameters, at a jittered step size
+        step_size = hmc_step_size * jax.random.uniform(key_step_size,
+                                                       minval = 1 - HMC_STEP_SIZE_JITTER,
+                                                       maxval = 1 + HMC_STEP_SIZE_JITTER)
+        cmb_field, dust_field, param_vector, accepted, logposterior_value = hmc_step(
+            cmb_field, dust_field, param_vector, cmb_mass, dust_mass, param_mass_cholesky,
+            bounds, step_size, key_hmc)
+        acceptance[JOINT_HMC_NAME].append(bool(accepted))
+
+        #2. record this iteration's sample, in memory and on disk
+        params = {name: float(value) for name, value in zip(param_names, param_vector)}
+        for name in param_names:
+            sample_histories[name].append(params[name])
+        logposterior_values.append(float(logposterior_value))
+        if history_paths is not None:
+            append_samples({**params, LOGPOSTERIOR_NAME: logposterior_values[-1]}, history_paths)
+
+        #3. diagnostics for hand-tuning the step size and the number of steps
+        if iteration % log_every == 0:
+            print_acceptance_rates(iteration, acceptance)
+            if out_dir is not None:
+                plot_logposterior(logposterior_values, os.path.join(out_dir, LOGPOSTERIOR_PLOT_FILE))
+                plot_parameter_traces(sample_histories, param_names, out_dir, true_params)
+
+    sample_histories = {name: np.asarray(values) for name, values in sample_histories.items()}
+    acceptance_rates = {name: float(np.mean(accepted)) for name, accepted in acceptance.items()}
+    return sample_histories, acceptance_rates, np.asarray(logposterior_values)
+
 ##############################################################
 #COMMAND LINE
 ##############################################################
@@ -759,21 +1024,29 @@ def parse_arguments():
     parser.add_argument("--log_every", type = int, default = DEFAULT_LOG_EVERY,
                         help = "iterations between acceptance-rate printouts and plot updates "
                                "(the history files get every sample)")
-    parser.add_argument("--out_dir", type = str, default = DEFAULT_OUT_DIR,
+    parser.add_argument("--out_dir", type = str, choices = OUT_DIRS, default = HMC_OUT_DIR,
                         help = "directory of the history files (<name>_history.txt, one sample "
                                "per iteration), sample_histories.npz and the plots")
     parser.add_argument("--dust_model", type = str, choices = DUST_MODELS,
-                        default = GAUSSIAN_DUST,
+                        default = PYSM_DUST,
                         help = "dust of the simulated data: a Gaussian field, or a PySM dust "
                                "map (non-Gaussian) on the BICEP/Keck field")
     parser.add_argument("--pysm_preset", type = str, default = DEFAULT_PYSM_PRESET,
                         help = "PySM dust model of --dust_model pysm")
+    parser.add_argument("--sampler", type = str, choices = SAMPLERS, default = HMC_SAMPLER,
+                        help = "gibbs: sample_gaussian_posterior (field draws + Metropolis); "
+                               "hmc: sample_hmc_posterior (one joint HMC trajectory per "
+                               "iteration), which ignores the proposal widths")
+    parser.add_argument("--hmc_num_steps", type = int, default = DEFAULT_JOINT_HMC_NUM_STEPS,
+                        help = "leapfrog steps per trajectory of --sampler hmc")
+    parser.add_argument("--hmc_step_size", type = float, default = DEFAULT_JOINT_HMC_STEP_SIZE,
+                        help = "leapfrog step size of --sampler hmc")
     for name in PARAM_ORDER:
         parser.add_argument(f"--{name}", type = float, default = DEFAULT_TRUE_PARAMS[name],
                             help = f"true {name} of the simulated data (with PySM dust the "
                                    f"dust amplitudes and knees have no true value and this "
                                    f"only sets the chain's default starting point)")
-        parser.add_argument(f"--{name}_init", type = float, default = None,
+        parser.add_argument(f"--{name}_init", type = float, default = DEFAULT_TRUE_PARAMS[name],
                             help = f"starting {name} of the chain (default: the true value)")
         parser.add_argument(f"--{name}_proposal_width", type = float,
                             default = DEFAULT_PROPOSAL_WIDTHS[name],
@@ -796,10 +1069,13 @@ if __name__ == "__main__":
     true_params = {name: arguments[name] for name in true_names}
 
     #generate a "ground truth" simulated data set
+    mask = apodized_border_mask(arguments["nside"])
+    beam = gaussian_beam(arguments["nside"], arguments["theta_pix"], BICEP3_BEAM_FWHM_ARCMIN)
     sim = simulate_data(arguments["nside"], arguments["theta_pix"], arguments["map_seed"],
                         uk_arcmin = arguments["uk_arcmin"],
                         dust_temperature = arguments["dust_temperature"],
                         dust_model = arguments["dust_model"],
+                        mask = mask, beam = beam,
                         pysm_preset = arguments["pysm_preset"], **true_params)
 
     #every sample goes to <name>_history.txt as the chain runs; a rerun starts them afresh
@@ -810,23 +1086,53 @@ if __name__ == "__main__":
             os.remove(path)
 
     #run the sampling algorithm
-    sample_histories, acceptance_rates, logposterior_values = sample_gaussian_posterior(
-        sim["data"], sim["noise_covariance"], sim["scalar_covariance"],
-        sim["tensor_covariance"], sim["mask"], sim["beam"], param_init,
-        proposal_widths = proposal_widths, num_iterations = arguments["num_iterations"],
-        seed = arguments["chain_seed"], frequencies = sim["frequencies"],
-        dust_temperature = arguments["dust_temperature"],
-        log_every = arguments["log_every"], out_dir = arguments["out_dir"],
-        true_params = true_params, history_paths = history_paths)
+    if arguments["sampler"] == GIBBS_SAMPLER:
+        sample_histories, acceptance_rates, logposterior_values = sample_gaussian_posterior(
+            sim["data"], sim["noise_covariance"], sim["scalar_covariance"],
+            sim["tensor_covariance"], sim["mask"], sim["beam"], param_init,
+            proposal_widths = proposal_widths, num_iterations = arguments["num_iterations"],
+            seed = arguments["chain_seed"], frequencies = sim["frequencies"],
+            dust_temperature = arguments["dust_temperature"],
+            log_every = arguments["log_every"], out_dir = arguments["out_dir"],
+            true_params = true_params, history_paths = history_paths)
+    else:
+        frequencies = jnp.asarray(sim["frequencies"], dtype = jnp.float64)
+
+        def logposterior(cmb_field, dust_field, params):
+            return gaussian_posterior(sim["data"], cmb_field, dust_field, sim["mask"], sim["beam"],
+                                      noise_covariance = sim["noise_covariance"],
+                                      scalar_covariance = sim["scalar_covariance"],
+                                      tensor_covariance = sim["tensor_covariance"],
+                                      frequencies = frequencies,
+                                      dust_temperature = arguments["dust_temperature"], **params)
+
+        #one key for the starting fields and another for the chain, both from the chain seed
+        rng_key = jax.random.PRNGKey(arguments["chain_seed"])
+        rng_key, starting_fields_key = jax.random.split(rng_key)
+        cmb_field, dust_field = gibbs_starting_fields(
+            sim["data"], param_init, sim["noise_covariance"], sim["scalar_covariance"],
+            sim["tensor_covariance"], sim["mask"], sim["beam"], starting_fields_key,
+            frequencies, arguments["dust_temperature"])
+        cmb_mass, dust_mass = gaussian_field_masses(
+            param_init, sim["noise_covariance"], sim["scalar_covariance"],
+            sim["tensor_covariance"], sim["mask"], sim["beam"], frequencies,
+            arguments["dust_temperature"])
+        sample_histories, acceptance_rates, logposterior_values = sample_hmc_posterior(
+            logposterior, cmb_field, dust_field, param_init, cmb_mass, dust_mass, rng_key,
+            num_iterations = arguments["num_iterations"],
+            hmc_num_steps = arguments["hmc_num_steps"],
+            hmc_step_size = arguments["hmc_step_size"],
+            log_every = arguments["log_every"], out_dir = arguments["out_dir"],
+            true_params = true_params, history_paths = history_paths)
 
     plot_logposterior(logposterior_values,
                       os.path.join(arguments["out_dir"], LOGPOSTERIOR_PLOT_FILE))
-    plot_parameter_traces(sample_histories, proposal_widths, arguments["out_dir"], true_params)
+    plot_parameter_traces(sample_histories, PARAM_ORDER, arguments["out_dir"], true_params)
     np.savez(os.path.join(arguments["out_dir"], SAMPLE_HISTORIES_FILE),
              logposterior = logposterior_values, **sample_histories)
     for name in PARAM_ORDER:
         truth = f"{true_params[name]:.4g}" if name in true_params else "none"
         print(f"{name}: truth = {truth}, "
               f"mean = {np.mean(sample_histories[name]):.4g}, "
-              f"std = {np.std(sample_histories[name]):.4g}, "
-              f"acceptance rate = {acceptance_rates[name]:.2f}")
+              f"std = {np.std(sample_histories[name]):.4g}")
+    print_acceptance_rates(arguments["num_iterations"], acceptance_rates)

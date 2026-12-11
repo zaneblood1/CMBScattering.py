@@ -41,11 +41,11 @@ source ../hpc_local.sh || exit 1
 nside=${nside:-128}
 theta_pix=${theta_pix:-20.0} #arcmin
 noise_level=${noise_level:-3.0} #polarization white noise, uK-arcmin
-dust_model=${dust_model:-gaussian}
+dust_model=${dust_model:-pysm}
 pysm_preset=${pysm_preset:-d9}
-use_mask=${use_mask:-false} #instruments.apodized_border_mask (a pixel mask: conjugate gradient, slower)
+use_mask=${use_mask:-true} #instruments.apodized_border_mask (a pixel mask: conjugate gradient, slower)
 mask_taper_fraction=${mask_taper_fraction:-0.2}
-use_beam=${use_beam:-false} #instruments.gaussian_beam
+use_beam=${use_beam:-true} #instruments.gaussian_beam
 #BICEP3's beam, FWHM 0.379 deg (BICEP/Keck XV, https://arxiv.org/abs/2110.00482)
 beam_fwhm_arcmin=${beam_fwhm_arcmin:-22.74}
 
@@ -63,8 +63,8 @@ log_every=${log_every:-100}
 
 #how many maps and chains. Map m (0 to num_maps - 1) is simulated with seed
 #map_seed_offset + m; with PySM dust the seed changes only the CMB and the noise
-num_maps=${num_maps:-10}
-num_chains=${num_chains:-3} #chains per map
+num_maps=${num_maps:-100}
+num_chains=${num_chains:-5} #chains per map
 map_seed_offset=${map_seed_offset:-0}
 
 #PySM dust has no true dust parameters. Its dust "ground" values are the power laws fitted

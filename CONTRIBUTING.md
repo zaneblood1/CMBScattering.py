@@ -66,7 +66,8 @@ The test suite currently only checks that the package and its CMBLensing.py depe
    jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 docs/04_scattering_sampler_pysm_dust.ipynb
    jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 docs/05_scattering_with_gaussian_prior.ipynb
    jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 docs/06_mask_and_beam.ipynb
-   #needs the 100-map MCMC run in cmb_scattering_data/
+   #needs the 100-map MCMC run in cmb_scattering_data/ (the folder of that name in
+   #https://huggingface.co/datasets/zaneblood1/cmb_scattering_data)
    jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 docs/07_gaussian_neural_posterior.ipynb
    ```
 
