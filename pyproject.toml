@@ -18,17 +18,14 @@ dependencies = [
     "scipy>=1.10.0",
     #wavelet scattering transform with a JAX backend (scattering_posterior)
     "kymatio>=0.3.0",
-]
-
-[project.optional-dependencies]
-dev = [
+    #tests and the notebooks in docs/
     "pytest>=7.0",
     "jupyter>=1.0",
-]
-#PySM dust maps for simulate_data(dust_model = "pysm")
-pysm = [
+    #PySM dust maps for simulate_data(dust_model = "pysm")
     "pysm3>=3.4",
     "healpy>=1.16",
+    #neural posterior estimation (cmb_scattering/neural_posterior.py); pulls in PyTorch
+    "sbi>=0.25",
 ]
 
 [project.urls]

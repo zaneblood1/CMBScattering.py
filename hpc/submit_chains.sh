@@ -21,7 +21,7 @@
 #                                                     one line per submitted chain)
 #    slurm_logs/                                       each job's printout
 #
-#PySM dust (--dust_model=pysm) needs the pysm extra, and its first use downloads the dust
+#PySM dust (--dust_model=pysm) downloads, on its first use, the dust
 #templates into the astropy cache. Compute nodes may have no internet, and many jobs
 #downloading at once can collide, so fill the cache once on the login node first:
 #    python -c "import pysm3, pysm3.units as u; pysm3.Sky(nside = 64, preset_strings = ['d9']).get_emission(353 * u.GHz)"

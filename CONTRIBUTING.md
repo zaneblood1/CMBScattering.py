@@ -2,7 +2,7 @@
 
 Thanks for your interest in CMBScattering.py. Bug reports, questions, documentation fixes and code contributions are all welcome. This page explains how to get help, how to report a problem, and how to propose a change.
 
-CMBScattering.py infers the tensor-to-scalar ratio from flat-sky, multi-frequency CMB polarization maps with a dust foreground. It builds on [CMBLensing.py](https://github.com/zaneblood1/CMBLensing.py). `PROJECT_SUMMARY.md` describes the data model, the code layout and the conventions. Six executed notebooks are worked examples (the fifth, `docs/05_scattering_with_gaussian_prior.ipynb`, tests the scattering sampler with a Gaussian dust prior added, and the sixth, `docs/06_mask_and_beam.ipynb`, adds an apodized mask and a BICEP3 beam; both need the `pysm` extra and take about 10 to 15 minutes to execute): `docs/01_simulating_data.ipynb` simulates and plots a data set, with Gaussian and with PySM dust (its last section needs the `pysm` extra), `docs/02_sampling_gaussian_dust.ipynb` runs the Gaussian dust sampler on one, `docs/03_sampling_pysm_dust.ipynb` compares that sampler on PySM dust and on Gaussian dust, and `docs/04_scattering_sampler_pysm_dust.ipynb` compares it with the scattering transform sampler on PySM dust (the last two need the `pysm` extra; the last takes about 30 minutes to execute).
+CMBScattering.py infers the tensor-to-scalar ratio from flat-sky, multi-frequency CMB polarization maps with a dust foreground. It builds on [CMBLensing.py](https://github.com/zaneblood1/CMBLensing.py). `PROJECT_SUMMARY.md` describes the data model, the code layout and the conventions. Seven executed notebooks are worked examples (the seventh, `docs/07_gaussian_neural_posterior.ipynb`, trains a neural posterior estimator and needs a folder of HPC chains; the fifth, `docs/05_scattering_with_gaussian_prior.ipynb`, tests the scattering sampler with a Gaussian dust prior added, and the sixth, `docs/06_mask_and_beam.ipynb`, adds an apodized mask and a BICEP3 beam; both take about 10 to 15 minutes to execute): `docs/01_simulating_data.ipynb` simulates and plots a data set, with Gaussian and with PySM dust, `docs/02_sampling_gaussian_dust.ipynb` runs the Gaussian dust sampler on one, `docs/03_sampling_pysm_dust.ipynb` compares that sampler on PySM dust and on Gaussian dust, and `docs/04_scattering_sampler_pysm_dust.ipynb` compares it with the scattering transform sampler on PySM dust (the last takes about 30 minutes to execute).
 
 ## Getting help
 
@@ -31,14 +31,14 @@ Python 3.10 or newer is required.
 git clone https://github.com/zaneblood1/CMBScattering.py.git
 cd CMBScattering.py
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e .
 ```
 
-Add the `pysm` extra (`pip install -e ".[dev,pysm]"`) to work on the PySM dust simulation; it pulls in `pysm3` and `healpy`.
+This installs everything, including the test and notebook tools (`pytest`, `jupyter`), PySM (`pysm3`, `healpy`) for the PySM dust simulation, and `sbi` with PyTorch for the neural posterior estimation (`cmb_scattering/neural_posterior.py` and `docs/07_gaussian_neural_posterior.ipynb`, which also needs a folder of HPC chains to execute). There are no optional extras.
 
 To run many chains on a Slurm cluster with the scripts in `hpc/`, copy `hpc_local.example.sh` to `hpc_local.sh` (gitignored) and fill in your own environment and mail address; nothing machine-specific belongs in the tracked scripts.
 
-This installs CMBLensing.py from GitHub. To develop against a local checkout of it instead, install that in editable mode afterwards (and again after any later `pip install -e ".[dev]"`, which puts the GitHub copy back):
+This installs CMBLensing.py from GitHub. To develop against a local checkout of it instead, install that in editable mode afterwards (and again after any later `pip install -e .`, which puts the GitHub copy back):
 
 ```bash
 pip install -e ../CMBLensing.py
@@ -66,6 +66,8 @@ The test suite currently only checks that the package and its CMBLensing.py depe
    jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 docs/04_scattering_sampler_pysm_dust.ipynb
    jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 docs/05_scattering_with_gaussian_prior.ipynb
    jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 docs/06_mask_and_beam.ipynb
+   #needs the 100-map MCMC run in cmb_scattering_data/
+   jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 docs/07_gaussian_neural_posterior.ipynb
    ```
 
 5. Add an entry to `CHANGELOG.md`, and update `PROJECT_SUMMARY.md` if the structure, a function signature or a convention changed. If you use Claude Code, `/update-docs` does this.

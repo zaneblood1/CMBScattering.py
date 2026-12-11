@@ -63,11 +63,11 @@ PARAM_ORDER = ["dust_amplitude_ee", "dust_amplitude_bb", "dust_knee_ee", "dust_k
 #BK18's prior range -1 < alpha_d < 0 (BICEP/Keck XIII, https://arxiv.org/abs/2110.00483);
 #the other boxes are only wide enough to keep the covariances positive
 PARAM_BOUNDS = {
-    "dust_amplitude_ee": (0.0, 100.0),
-    "dust_amplitude_bb": (0.0, 100.0),
+    "dust_amplitude_ee": (5.0, 12.0),
+    "dust_amplitude_bb": (2.0, 8.0),
     "dust_knee_ee": (-1.0, 0.0),
     "dust_knee_bb": (-1.0, 0.0),
-    "r": (0.0, 1.0),
+    "r": (0.0, 0.1),
     "frequency_exponent": (0.0, 3.0),
 }
 

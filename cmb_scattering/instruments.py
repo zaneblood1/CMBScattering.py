@@ -13,20 +13,21 @@ from flax import struct
 import jax
 import jax.numpy as jnp
 import jax.numpy.fft as jfft
+import numpy as np
 jax.config.update("jax_enable_x64", True)
+from scipy.signal.windows import tukey
 from cmb_lensing.constants import ARCMIN_PER_DEGREE
 from cmb_lensing.matrix_operators import DiagonalEB
 from cmb_lensing.simulate import beam_cls
 from cmb_lensing.util import gen_ell_grid, get_fourier_weights, primal_eb2qu, primal_qu2eb
-from cmb_scattering.simulate import PYSM_TAPER_FRACTION, edge_taper
 
 #FWHM of BICEP3's beam at 95 GHz: the median Gaussian width over the detectors is 0.161 deg,
 #a FWHM of 0.379 deg (BICEP/Keck XV, https://arxiv.org/abs/2110.00482)
 BICEP3_BEAM_FWHM_DEG = 0.379
 BICEP3_BEAM_FWHM_ARCMIN = BICEP3_BEAM_FWHM_DEG * ARCMIN_PER_DEGREE
 #fraction of the patch width over which apodized_border_mask ramps from zero to one (both
-#edges together), the same shape as the taper of the PySM dust
-DEFAULT_MASK_TAPER_FRACTION = PYSM_TAPER_FRACTION
+#edges together)
+DEFAULT_MASK_TAPER_FRACTION = 0.2
 
 @struct.dataclass
 class PixelMask:
@@ -53,6 +54,12 @@ class PixelMask:
         u_matrix = jfft.rfft2(self.pixel_map * jfft.irfft2(u_matrix))
         e_matrix, b_matrix = primal_qu2eb(q_matrix, u_matrix, nside, theta_pix)
         return field.replace(polar_matrix_1 = e_matrix, polar_matrix_2 = b_matrix)
+
+def edge_taper(nside, taper_fraction = DEFAULT_MASK_TAPER_FRACTION):
+    """An nside x nside window that is one in the middle of the patch and falls smoothly to
+    zero at its edges."""
+    window = tukey(nside, alpha = taper_fraction)
+    return np.outer(window, window)
 
 def apodized_border_mask(nside, taper_fraction = DEFAULT_MASK_TAPER_FRACTION):
     """A PixelMask that is one in the middle of the patch and falls to zero at its edges

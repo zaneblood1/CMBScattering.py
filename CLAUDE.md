@@ -10,7 +10,7 @@ Read the project summary first; it describes the data model, the layout and the 
 
 ```bash
 #Install (editable), then switch cmb_lensing to the local checkout if developing against it
-pip install -e ".[dev]"
+pip install -e .
 pip install -e ../CMBLensing.py
 
 #Tests (the user runs these; do not write or run tests unless asked)
@@ -26,6 +26,10 @@ jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeou
 jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 docs/05_scattering_with_gaussian_prior.ipynb
 #(about 13 minutes: one 500-iteration chain under a pixel mask)
 jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 docs/06_mask_and_beam.ipynb
+#(about 40 minutes with the stored settings, 25,000 simulations, judged from the file times of an
+#interactive run, most of it the training-size scan; needs the 100-map MCMC run in
+#cmb_scattering_data/, and reuses training_set.npz / test_set.npz there if present)
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 docs/07_gaussian_neural_posterior.ipynb
 
 #Run the Gaussian dust sampler from the terminal (see PROJECT_SUMMARY.md for the flags)
 python -m cmb_scattering.samplers --num_iterations 2000
@@ -34,7 +38,7 @@ python -m cmb_scattering.samplers --num_iterations 2000
 bash hpc/submit_chains.sh --dust_model=pysm --use_mask=true --use_beam=true --num_maps=100 --out_dir_name=<name>
 ```
 
-The working environment on the user's machine is `~/venvs/myenv` (no venv is active in a fresh shell, and the system `python3` has neither package installed). `pip install -e ".[dev]"` replaces an editable `cmb_lensing` with the GitHub copy, so re-run the second command after it.
+The working environment on the user's machine is `~/venvs/myenv` (no venv is active in a fresh shell, and the system `python3` has neither package installed). `pip install -e .` replaces an editable `cmb_lensing` with the GitHub copy, so re-run the second command after it.
 
 ## Working in this repository
 

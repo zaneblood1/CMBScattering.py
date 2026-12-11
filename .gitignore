@@ -18,3 +18,4 @@ hpc_local.sh
 hpc/sampler_output/
 hpc/submit_*.log
 cmb_scattering_data/
+sbi-logs/

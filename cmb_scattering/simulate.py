@@ -20,7 +20,6 @@ import jax.numpy.fft as jfft
 import numpy as np
 jax.config.update("jax_enable_x64", True)
 import scipy.constants
-from scipy.signal.windows import tukey
 from cmb_lensing.constants import (ARCMIN_PER_DEGREE, CAMB_LMAX, DEFAULT_A_LENSE,
                                    DEFAULT_K_PIVOT, DEFAULT_MAX_ELL, DEFAULT_MNU,
                                    DEFAULT_TAUREIO, GROUND_TRUTH, Basis, Parametrization)
@@ -75,8 +74,6 @@ PYSM_PATCH_CENTER_RA_DEG = 0.0
 PYSM_PATCH_CENTER_DEC_DEG = -57.5
 #the healpix maps the patch is read from have at least this many pixels per flat pixel width
 HEALPIX_PIXELS_PER_FLAT_PIXEL = 2
-#fraction of the patch width over which the PySM dust is tapered to zero (both edges together)
-PYSM_TAPER_FRACTION = 0.2
 #the Galactic plane is removed before the E / B split on the sphere: the PySM maps are
 #multiplied by zero below the first Galactic latitude (degrees), by one above the second,
 #and by a cosine ramp in between. The patch must lie above the second
@@ -279,22 +276,17 @@ def flat_patch_sky_coordinates(nside, theta_pix, center_ra_deg = PYSM_PATCH_CENT
                                            lonlat = True)
     return longitude.reshape(nside, nside), latitude.reshape(nside, nside)
 
-def edge_taper(nside, taper_fraction = PYSM_TAPER_FRACTION):
-    """An nside x nside window that is one in the middle of the patch and falls smoothly to
-    zero at its edges, which makes a cut-out of the sky periodic on the FFT grid."""
-    window = tukey(nside, alpha = taper_fraction)
-    return np.outer(window, window)
-
-def pysm_dust_field(field_like, preset = DEFAULT_PYSM_PRESET,
-                    taper_fraction = PYSM_TAPER_FRACTION):
+def pysm_dust_field(field_like, preset = DEFAULT_PYSM_PRESET):
     """The PySM dust at 353 GHz on the flat patch of `field_like`, as a FlatS2 in Fourier
     space (uK_CMB).
 
-    The E and B healpix maps are read at the patch's pixels, their mean over the patch is
-    removed and they are tapered to zero at its edges. Only the multipoles the flat grid can
-    hold are kept, from the patch's fundamental to its Nyquist multipole. The dust is the
-    real sky's, so it is the same on every call. healpy's sign convention
-    for B need not match cmb_lensing's; nothing at the power-spectrum level depends on it.
+    The E and B healpix maps are read at the patch's pixels and left as they are: the
+    cut-out is not periodic and keeps its mean, neither of which the Gaussian model has, so
+    a data model that uses it needs a pixel mask that goes to zero at the edges. Only the
+    multipoles the flat grid can hold are kept, from the patch's fundamental to its Nyquist
+    multipole. The dust is the real sky's, so it is the same on every call. healpy's sign
+    convention for B need not match cmb_lensing's; nothing at the power-spectrum level
+    depends on it.
     """
     import healpy
 
@@ -311,15 +303,10 @@ def pysm_dust_field(field_like, preset = DEFAULT_PYSM_PRESET,
     e_healpix, b_healpix = pysm_dust_eb_maps(preset, healpix_nside, lmin, lmax)
 
     longitude, latitude = flat_patch_sky_coordinates(nside, theta_pix)
-    taper = edge_taper(nside, taper_fraction)
 
     def flat_fourier_matrix(healpix_map):
         flat_map = healpy.get_interp_val(healpix_map, longitude, latitude, lonlat = True)
-        #remove the patch's mean before tapering, or the taper would turn it into a
-        #patch-sized plateau of spurious large-scale power
-        flat_map = flat_map - np.sum(flat_map * taper) / np.sum(taper)
-        #no power in the mean of the map, like every field the model draws
-        return jfft.rfft2(jnp.asarray(flat_map * taper)).at[0, 0].set(0.0)
+        return jfft.rfft2(jnp.asarray(flat_map))
 
     return field_like.replace(polar_matrix_1 = flat_fourier_matrix(e_healpix),
                               polar_matrix_2 = flat_fourier_matrix(b_healpix))
@@ -347,14 +334,41 @@ def draw_noise(field_like, noise_covariance, rng_key):
     return field_like.replace(polar_matrix_1 = jax.vmap(draw)(keys_e, noise_covariance.matrix_EE),
                               polar_matrix_2 = jax.vmap(draw)(keys_b, noise_covariance.matrix_BB))
 
+def simulate_gaussian_data(rng_key, r, frequency_exponent, dust_amplitude_ee, dust_knee_ee,
+                           dust_amplitude_bb, dust_knee_bb, scalar_covariance,
+                           tensor_covariance, noise_covariance, frequencies = FREQUENCIES_GHZ,
+                           dust_temperature = DUST_TEMPERATURE_K):
+    """The data of simulate_data for Gaussian dust and the identity mask and beam, with the
+    covariances passed in instead of computed (no CAMB run), so it can be jitted and vmapped
+    over the key and the six parameters.
+
+    The key is split as in simulate_data: rng_key = jax.random.PRNGKey(master_seed) gives
+    the same CMB, dust and noise draws. Returns the data field only (leading frequency axis).
+    """
+    field_like = FlatS2(fourier_weights = scalar_covariance.fourier_weights,
+                        nside = scalar_covariance.nside, theta_pix = scalar_covariance.theta_pix,
+                        pix_width = scalar_covariance.pix_width, basis = Basis.FOURIER,
+                        parametrization = Parametrization.EB)
+    key_cmb_e, key_cmb_b, key_dust_e, key_dust_b, key_noise = jax.random.split(rng_key, 5)
+
+    field_covariance = cmb_field_covariance_from_r(r, scalar_covariance, tensor_covariance)
+    dust_covariance = dust_covariance_operator_like(dust_amplitude_ee, dust_knee_ee,
+                                                    dust_amplitude_bb, dust_knee_bb,
+                                                    scalar_covariance)
+    cmb_field = draw_field(field_like, field_covariance, key_cmb_e, key_cmb_b)
+    dust_field = draw_field(field_like, dust_covariance, key_dust_e, key_dust_b)
+    noise = draw_noise(field_like, noise_covariance, key_noise)
+
+    frequency_scaling = dust_frequency_scaling(frequencies, frequency_exponent, dust_temperature)
+    return scale_dust_to_frequencies(dust_field, frequency_scaling) + cmb_field + noise
+
 def simulate_data(nside, theta_pix, master_seed, r, frequency_exponent,
                   dust_amplitude_ee = None, dust_knee_ee = None,
                   dust_amplitude_bb = None, dust_knee_bb = None,
                   uk_arcmin = DEFAULT_UK_ARCMIN,
                   frequencies = FREQUENCIES_GHZ, dust_temperature = DUST_TEMPERATURE_K,
                   params = GROUND_TRUTH, dust_model = GAUSSIAN_DUST,
-                  pysm_preset = DEFAULT_PYSM_PRESET, mask = None, beam = None,
-                  pysm_taper_fraction = None):
+                  pysm_preset = DEFAULT_PYSM_PRESET, mask = None, beam = None):
     """Simulate multi-frequency E + B data on a flat nside x nside patch.
 
     Args:
@@ -376,17 +390,13 @@ def simulate_data(nside, theta_pix, master_seed, r, frequency_exponent,
         dust_model: "gaussian" draws the dust as a Gaussian field with the power-law
             spectra above. "pysm" takes the 353 GHz dust of a PySM model on the BICEP/Keck
             field (pysm_dust_field): non-Gaussian, and the same on every call, so the seed
-            then only changes the CMB and the noise.
+            then only changes the CMB and the noise. It is not periodic, so pass a pixel
+            mask that goes to zero at the edges with it.
         pysm_preset: The PySM dust model of dust_model = "pysm".
         mask: The mask M of the data model, a DiagonalEB or an instruments.PixelMask. None is
             the identity. The noise is not masked.
         beam: The beam B of the data model, a DiagonalEB (e.g. instruments.gaussian_beam).
             None is the identity.
-        pysm_taper_fraction: Fraction of the patch width over which the PySM dust is tapered
-            to zero at the edges; zero leaves it untapered. None tapers it by
-            PYSM_TAPER_FRACTION under a Fourier-diagonal mask (including the identity) and
-            not at all under a pixel mask, which is expected to go to zero at the edges
-            itself.
 
     Returns:
         A dict with the fields `data` (leading frequency axis), `cmb_field` and `dust_field`,
@@ -406,9 +416,6 @@ def simulate_data(nside, theta_pix, master_seed, r, frequency_exponent,
         mask = get_identity_like(scalar_covariance)
     if beam is None:
         beam = get_identity_like(scalar_covariance)
-    #a pixel mask replaces the PySM dust's own edge taper
-    if pysm_taper_fraction is None:
-        pysm_taper_fraction = PYSM_TAPER_FRACTION if isinstance(mask, DiagonalEB) else 0.0
 
     field_like = FlatS2(fourier_weights = get_fourier_weights(ell_grid.shape), nside = nside,
                         theta_pix = theta_pix, pix_width = pix_width, basis = Basis.FOURIER,
@@ -420,7 +427,7 @@ def simulate_data(nside, theta_pix, master_seed, r, frequency_exponent,
     #the dust at the reference frequency
     if dust_model == PYSM_DUST:
         dust_covariance = None
-        dust_field = pysm_dust_field(field_like, pysm_preset, pysm_taper_fraction)
+        dust_field = pysm_dust_field(field_like, pysm_preset)
     else:
         dust_covariance = dust_covariance_operator_like(dust_amplitude_ee, dust_knee_ee,
                                                         dust_amplitude_bb, dust_knee_bb,

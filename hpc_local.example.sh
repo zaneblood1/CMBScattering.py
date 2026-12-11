@@ -5,7 +5,7 @@
 #The driver (bash hpc/submit_chains.sh) and every job it submits source hpc_local.sh, so
 #nothing personal lives in the tracked scripts.
 
-#the Python environment the jobs run in, with this package (pip install -e ".[pysm]") and
+#the Python environment the jobs run in, with this package (pip install -e .) and
 #cmb_lensing installed. Either a venv:
 source /path/to/venvs/myenv/bin/activate
 #or a conda environment:
